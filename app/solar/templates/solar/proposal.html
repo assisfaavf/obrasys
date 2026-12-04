@@ -1,0 +1,54 @@
+{% extends "billing/base.html" %}
+{% load static %}
+
+{% block title %}Orçamentos de Energia Solar | Obrasys{% endblock %}
+
+{% block content %}
+  <p><a href="{% url 'billing:home' %}">Voltar ao Painel de Operações</a></p>
+  <h1>Orçamentos de Energia Solar</h1>
+  <form method="post" class="solar-proposal">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <fieldset>
+      <legend>Cliente e instalação</legend>
+      <div class="solar-fields">
+        <div>{{ form.customer.as_field_group }}</div>
+        <div>{{ form.site.as_field_group }}</div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Equipamentos</legend>
+      <div class="solar-fields">
+        <div>{{ form.panel_count.as_field_group }}</div>
+        <div>{{ form.panel_power.as_field_group }}</div>
+        <div>{{ form.panel_brand.as_field_group }}</div>
+        <div>{{ form.inverter_power.as_field_group }}</div>
+        <div>{{ form.inverter_brand.as_field_group }}</div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Pagamento</legend>
+      <div class="solar-fields">
+        <div>{{ form.total.as_field_group }}</div>
+        <div>{{ form.discount.as_field_group }}</div>
+      </div>
+      <div class="solar-financing-toggle">
+        <label>{{ form.financing }} {{ form.financing.label }}</label>
+        {{ form.financing.errors }}
+      </div>
+      <div class="solar-financing-options" data-financing-options aria-describedby="solar-financing-help">
+        <p class="muted" id="solar-financing-help">Selecione os prazos que devem sair na proposta. Deixe o valor em branco para usar a parcela calculada.</p>
+        {% for selected, amount, factor in form.financing_options %}
+          <div class="solar-financing-option" data-financing-factor="{{ factor }}">
+            <label>{{ selected }} {{ selected.label }}</label>
+            <div data-financing-amount>
+              {{ amount.as_field_group }}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <button type="submit" class="button primary">Gerar proposta Word</button>
+  </form>
+  <script src="{% static 'solar/proposal.js' %}" defer></script>
+{% endblock %}

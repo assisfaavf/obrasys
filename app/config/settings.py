@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'rdo',
     'api',
     'stock.apps.StockConfig',
+    'solar',
 ]
 
 MIDDLEWARE = [

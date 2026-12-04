@@ -112,6 +112,17 @@ a.module:hover { border-color: var(--module-accent); color: var(--ink); }
 .project-shortcuts .actions { margin: 0; }
 .project-name { display: block; font-weight: 700; }
 
+.solar-proposal { max-width: 52rem; }
+.solar-proposal fieldset { min-width: 0; margin: 0 0 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.solar-proposal legend { padding-inline: 0.35rem; font-weight: 650; }
+.solar-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 0.8rem 1rem; }
+.solar-fields label, .solar-financing-option [data-financing-amount] label { display: block; margin-bottom: 0.2rem; }
+.solar-proposal input:not([type="checkbox"], [type="hidden"]) { width: 100%; }
+.solar-financing-toggle { margin-top: 1rem; }
+.solar-financing-options { margin-top: 0.75rem; }
+.solar-financing-option { display: grid; grid-template-columns: minmax(8rem, auto) minmax(0, 1fr); gap: 0.5rem; padding-block: 0.5rem; border-top: 1px solid var(--line); }
+.solar-financing-option input[type="checkbox"], .solar-financing-toggle input[type="checkbox"] { margin-right: 0.3rem; }
+
 @media (max-width: 960px) {
   .module-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
