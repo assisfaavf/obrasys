@@ -1,4 +1,3 @@
-import subprocess
 import tempfile
 from decimal import Decimal
 from pathlib import Path
@@ -20,6 +19,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 from exports.models import ExportStatus, ExportType, MeasurementExport
 from utils.paths import get_exports_dir, get_template_path
+from utils.pdf import convert_docx_to_pdf
 
 TABLE_WIDTH_PCT = 4750
 HEADER_FONT_SIZE_PT = 8
@@ -436,25 +436,6 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
     signatures.rows[1].cells[0].text = "____________________________"
     signatures.rows[1].cells[1].text = "____________________________"
     _style_table(signatures, column_widths=columns["signatures"], description_columns=set())
-
-
-def convert_docx_to_pdf(docx_path: Path, outdir: Path) -> Path:
-    command = [
-        "soffice",
-        "--headless",
-        "--nologo",
-        "--nofirststartwizard",
-        "--convert-to",
-        "pdf",
-        "--outdir",
-        str(outdir),
-        str(docx_path),
-    ]
-    subprocess.run(command, check=True, capture_output=True, text=True)
-    generated_pdf = outdir / f"{docx_path.stem}.pdf"
-    if not generated_pdf.exists():
-        raise FileNotFoundError(f"PDF nao foi gerado: {generated_pdf}")
-    return generated_pdf
 
 
 @transaction.atomic

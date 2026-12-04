@@ -26,6 +26,7 @@ urlpatterns = [
         RedirectView.as_view(url=f"{settings.STATIC_URL}img/obrasys-192.png", permanent=False),
     ),
     path("api/", include("api.urls")),
+    path("energia-solar/", include("solar.urls")),
     path("", include("stock.urls")),
     path("", include("billing.urls")),
     path("", include("rdo.urls")),
