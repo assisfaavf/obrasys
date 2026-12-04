@@ -8,7 +8,7 @@ from django.test import RequestFactory, SimpleTestCase
 from django.urls import resolve, reverse
 from docx import Document
 
-from .simulation import SOBRAL_IRRADIATION, Unit, bill, projected_generation, simulate
+from .simulation import SOBRAL_IRRADIATION, Unit, bill, estimated_lighting, projected_generation, simulate
 
 
 D = Decimal
@@ -22,30 +22,38 @@ class SimulationTests(SimpleTestCase):
         self.assertEqual((round(series[3]), round(series[8])), (640, 830))
 
     def test_local_consumption_reduces_credits_available_for_rateio(self):
-        generator = Unit("Geradora", (D(400),) * 12, D(1), 50, D(30), D(30), D("0.30"), D("0.27"), False)
-        other = Unit("Beneficiária A", (D(300),) * 12, D(1), 50, D(20), D(20), D("0.30"), D("0.27"), False, D(60))
-        second = Unit("Beneficiária B", (D(100),) * 12, D(1), 50, D(20), D(20), D("0.30"), D("0.27"), False, D(40))
+        generator = Unit("Geradora", D(400))
+        other = Unit("Beneficiária A", D(300), D(60))
+        second = Unit("Beneficiária B", D(100), D(40))
         result = simulate(
             power=D(6), investment=D(20000), generator=generator, recipients=(other, second),
-            settings={"start_month": date(2027, 1, 1), "yield_factor": D(120), "self_consumption": D(30),
-                      "operating_cost": D(0), "irradiation": SOBRAL_IRRADIATION},
+            start=date(2027, 1, 1),
         )
         month = result["months"][0]
-        self.assertEqual(month["direct"], month["generation"] * D("0.30"))
+        self.assertEqual(month["direct"], D(120))
         available = month["generation"] - D(400)
         self.assertEqual(round(month["units"][1]["allocated"], 4), round(available * D("0.60"), 4))
         self.assertEqual(round(month["units"][2]["allocated"], 4), round(available * D("0.40"), 4))
         self.assertGreater(result["units"][2]["credits"], 0)
 
     def test_bill_respects_minimum_fio_b_lighting_and_credit_expiry(self):
-        unit = Unit("Casa", (D(200),) * 12, D(1), 50, D(30), D(35), D("0.30"), D("0.27"), False)
+        unit = Unit("Casa", D(200))
         credits = deque([(60, D(20)), (61, D(100))])
         result = bill(unit, date(2027, 3, 1), D(100), D(100), credits, 60)
-        self.assertEqual(result["before"], D(230))
-        self.assertEqual(result["after"], D(85))
-        self.assertEqual(round(result["compensated"], 2), D("64.52"))
+        self.assertEqual(result["before"], D("193.12"))
+        self.assertEqual(result["after"], D("50.17"))
+        self.assertEqual(result["compensated"], D(65))
+        self.assertEqual(result["compensation_cost"], D("13.65"))
         self.assertEqual(credits[0][0], 61)
         self.assertEqual(result["credits"], D(200) - result["compensated"])
+
+    def test_lighting_uses_sobral_bands_and_direct_use_never_exceeds_generation(self):
+        self.assertEqual((estimated_lighting(D(500)), estimated_lighting(D(501))), (D("27.21"), D("57.89")))
+        result = simulate(power=D(1), investment=D(20000), generator=Unit("Geradora", D(1000)),
+                          recipients=(), start=date(2027, 4, 1))
+        first = result["months"][0]
+        self.assertEqual(first["direct"], first["generation"])
+        self.assertEqual(first["injected"], 0)
 
 
 class SimulationFormTests(SimpleTestCase):
@@ -54,17 +62,11 @@ class SimulationFormTests(SimpleTestCase):
             "customer": "Cliente teste", "site": "Sobral, Ceará", "panel_count": "12", "panel_power": "500",
             "panel_brand": "SUNOVA", "inverter_power": "2,25", "inverter_brand": "DEYE", "total": "20.000,00",
             "discount": "0", "include_simulation": "on", "rateio": "on", "recipient_count": str(count),
-            "generator_consumes": "on", "self_consumption": "30", "yield_factor": "120",
-            "start_month": "2027-01", "profile": "sobral", "recipients-TOTAL_FORMS": str(count),
+            "generator_consumption": "400", "recipients-TOTAL_FORMS": str(count),
             "recipients-INITIAL_FORMS": "0", "format": "calculate",
         }
-        for index, prefix in enumerate(["generator", *(f"recipients-{i}" for i in range(count))]):
-            data.update({
-                f"{prefix}-name": "Geradora" if index == 0 else f"Beneficiária {index}",
-                f"{prefix}-average": "400" if index == 0 else "300", f"{prefix}-tariff": "1,00",
-                f"{prefix}-connection": "50", f"{prefix}-lighting": "30,00", f"{prefix}-fio_b": "0,30",
-                f"{prefix}-future_charge": "0,27",
-            })
+        for index in range(count):
+            data[f"recipients-{index}-consumption"] = "300"
         for index, share in enumerate(shares):
             data[f"recipients-{index}-share"] = share
         data.update(extra)
@@ -81,6 +83,12 @@ class SimulationFormTests(SimpleTestCase):
         self.assertContains(valid, "Resultado estimado")
         self.assertContains(valid, "100%")
 
+    def test_rateio_defaults_to_percentages_proportional_to_consumption(self):
+        response = self.submit(2, (), **{"recipients-0-consumption": "300", "recipients-1-consumption": "100"})
+        self.assertContains(response, "Resultado estimado")
+        self.assertContains(response, "75%")
+        self.assertContains(response, "25%")
+
     def test_docx_includes_simulation_and_preserves_signature(self):
         result = self.submit(2, ("60", "40"), format="docx")
         self.assertEqual(result.status_code, 200)
@@ -91,6 +99,6 @@ class SimulationFormTests(SimpleTestCase):
         self.assertEqual([row[:2] for row in rows[2:]], [["Beneficiária 1", "60,00%"], ["Beneficiária 2", "40,00%"]])
 
     def test_simulation_without_rateio_or_local_consumption_ignores_hidden_fields(self):
-        response = self.submit(0, (), **{"rateio": "", "generator_consumes": "", "generator-average": "inválido"})
+        response = self.submit(0, (), rateio="", generator_consumption="0", recipient_count="inválido")
         self.assertContains(response, "Resultado estimado")
         self.assertContains(response, "investimento não recuperado em 25 anos")

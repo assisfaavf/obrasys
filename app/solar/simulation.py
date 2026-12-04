@@ -8,6 +8,19 @@ from decimal import Decimal, ROUND_HALF_UP
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
 TRANSITION = {2026: Decimal("0.60"), 2027: Decimal("0.75"), 2028: Decimal("0.90")}
+FUTURE_FACTOR = TRANSITION[2028]
+# Referência Enel CE (Despacho ANEEL 3.324/2026, tabelas 2 e 4).
+# B1: R$ 0,70175/kWh, arredondado com acréscimo indicativo de 30% para tributos.
+ENERGY_TARIFF = Decimal("0.91")
+# Fio B aproximado a partir da TUSD B1 e do desconto GD II de 65,15% em 2026.
+FIO_B = Decimal("0.28")
+PUBLIC_LIGHTING_TARIFF = Decimal("385.96")  # R$/MWh de B4a, TE + TUSD.
+MINIMUM_KWH = 50
+YIELD_FACTOR = Decimal(120)
+DIRECT_CONSUMPTION_SHARE = Decimal("0.30")
+# Lei Complementar de Sobral 80/2021, art. 122, classe residencial.
+LIGHTING_BANDS = ((30, "0"), (100, "0.0121"), (250, "0.0288"), (500, "0.0705"),
+                  (750, "0.15"), (1000, "0.30"), (1300, "0.40"), (Decimal("Infinity"), "0.60"))
 # SunData/CRESESB, Sobral, perfil de maior média anual, ângulo de 3° N.
 SOBRAL_IRRADIATION = tuple(map(Decimal, "5.09 5.25 5.26 4.95 5.10 5.03 5.32 5.97 6.42 6.25 6.00 5.30".split()))
 HORIZON_MONTHS = 25 * 12
@@ -20,22 +33,22 @@ def rounded(value):
 @dataclass(frozen=True)
 class Unit:
     name: str
-    consumption: tuple
-    tariff: Decimal
-    minimum_kwh: int
-    lighting: Decimal
-    lighting_after: Decimal
-    fio_b: Decimal
-    future_charge: Decimal
-    protected: bool
-    share: Decimal = ZERO
+    consumption: Decimal
+    share: Decimal | None = None
 
-    def charge(self, year):
-        if self.protected and year <= 2045:
-            return ZERO
-        if year in TRANSITION:
-            return self.fio_b * TRANSITION[year]
-        return self.future_charge
+
+def estimated_lighting(consumption):
+    rate = next(Decimal(rate) for maximum, rate in LIGHTING_BANDS if consumption <= maximum)
+    return rounded(PUBLIC_LIGHTING_TARIFF * rate)
+
+
+def proportional_shares(consumptions):
+    total = sum(consumptions)
+    quotas = [value * 10000 / total for value in consumptions] if total else [Decimal(10000) / len(consumptions)] * len(consumptions)
+    points = [int(quota) for quota in quotas]
+    for index in sorted(range(len(points)), key=lambda i: quotas[i] - points[i], reverse=True)[:10000 - sum(points)]:
+        points[index] += 1
+    return [Decimal(point) / 100 for point in points]
 
 
 def projected_generation(annual, irradiation, year):
@@ -50,10 +63,10 @@ def bill(unit, month, demand, allocation, credits, index):
     if allocation > 0:
         credits.append((index + 60, allocation))
 
-    minimum = unit.tariff * unit.minimum_kwh
-    compensation_charge = unit.charge(month.year)
-    discount_per_kwh = unit.tariff - compensation_charge
-    limit = min(demand, max(ZERO, (demand * unit.tariff - minimum) / discount_per_kwh))
+    minimum = ENERGY_TARIFF * MINIMUM_KWH
+    compensation_charge = FIO_B * TRANSITION.get(month.year, FUTURE_FACTOR)
+    discount_per_kwh = ENERGY_TARIFF - compensation_charge
+    limit = min(demand, max(ZERO, (demand * ENERGY_TARIFF - minimum) / discount_per_kwh))
     compensated = ZERO
     while credits and compensated < limit:
         expiry, available = credits.popleft()
@@ -62,19 +75,22 @@ def bill(unit, month, demand, allocation, credits, index):
         if used < available:
             credits.appendleft((expiry, available - used))
 
-    before = rounded(max(minimum, unit.consumption[month.month - 1] * unit.tariff) + unit.lighting)
-    after = rounded(max(minimum, demand * unit.tariff - compensated * discount_per_kwh) + unit.lighting_after)
+    lighting_before = estimated_lighting(unit.consumption)
+    lighting_after = estimated_lighting(demand)
+    before = rounded(max(minimum, unit.consumption * ENERGY_TARIFF) + lighting_before)
+    after = rounded(max(minimum, demand * ENERGY_TARIFF - compensated * discount_per_kwh) + lighting_after)
     return {
         "allocated": allocation, "compensated": compensated, "before": before, "after": after,
         "credits": sum((balance for _, balance in credits), ZERO), "savings": before - after,
+        "lighting_before": lighting_before, "lighting_after": lighting_after,
+        "compensation_cost": rounded(compensated * compensation_charge),
     }
 
 
-def simulate(*, power, investment, settings, generator, recipients):
+def simulate(*, power, investment, start, generator, recipients):
     units = (generator, *recipients)
     credits = [deque() for _ in units]
-    annual = power * settings["yield_factor"] * 12
-    start = settings["start_month"]
+    annual = power * YIELD_FACTOR * 12
     first_year = []
     cumulative = ZERO
     payback = 0 if investment == 0 else None
@@ -85,18 +101,18 @@ def simulate(*, power, investment, settings, generator, recipients):
         month = date(start.year + next_year, month_index + 1, 1)
         if month.year != year:
             year = month.year
-            generation = projected_generation(annual, settings["irradiation"], year)
+            generation = projected_generation(annual, SOBRAL_IRRADIATION, year)
         generated = generation[month_index]
-        local_load = generator.consumption[month_index]
-        direct = min(local_load, generated * settings["self_consumption"] / 100)
+        local_load = generator.consumption
+        direct = min(generated, local_load * DIRECT_CONSUMPTION_SHARE)
         injected = generated - direct
         imported = local_load - direct
         own = min(injected, imported) if recipients else injected
         surplus = injected - own
         month_units = [bill(generator, month, imported, own, credits[0], index)]
         for pos, unit in enumerate(recipients, 1):
-            month_units.append(bill(unit, month, unit.consumption[month_index], surplus * unit.share / 100, credits[pos], index))
-        net = sum((unit["savings"] for unit in month_units), ZERO) - settings["operating_cost"]
+            month_units.append(bill(unit, month, unit.consumption, surplus * unit.share / 100, credits[pos], index))
+        net = sum((unit["savings"] for unit in month_units), ZERO)
         cumulative += net
         if payback is None and cumulative >= investment:
             payback = index + 1
@@ -106,10 +122,15 @@ def simulate(*, power, investment, settings, generator, recipients):
     summaries = []
     for pos, unit in enumerate(units):
         rows = [month["units"][pos] for month in first_year]
-        totals = {key: sum((row[key] for row in rows), ZERO) for key in ("allocated", "compensated", "before", "after", "savings")}
+        totals = {key: sum((row[key] for row in rows), ZERO) for key in (
+            "allocated", "compensated", "before", "after", "savings", "lighting_before", "lighting_after", "compensation_cost",
+        )}
         summaries.append({"name": unit.name, "share": unit.share, "credits": rows[-1]["credits"], **totals})
     return {
         "annual": sum((month["generation"] for month in first_year), ZERO),
         "savings": sum((month["net"] for month in first_year), ZERO), "payback": payback,
-        "units": summaries, "months": first_year, "investment": investment, "settings": settings,
+        "units": summaries, "months": first_year, "investment": investment, "start": start,
+        "yield_factor": YIELD_FACTOR, "tariff": ENERGY_TARIFF, "fio_b": FIO_B,
+        "minimum_kwh": MINIMUM_KWH, "direct_share": DIRECT_CONSUMPTION_SHARE * 100,
+        "future_share": FUTURE_FACTOR * 100,
     }

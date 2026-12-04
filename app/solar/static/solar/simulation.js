@@ -3,8 +3,6 @@
   const simulation = document.querySelector('[data-solar-simulation]');
   const rateio = document.querySelector('#id_rateio');
   const count = document.querySelector('#id_recipient_count');
-  const generatorConsumes = document.querySelector('#id_generator_consumes');
-  const profile = document.querySelector('#id_profile');
   const recipientSection = simulation.querySelector('[data-solar-recipients]');
   const list = recipientSection.querySelector('[data-recipient-list]');
   const rowTemplate = recipientSection.querySelector('[data-recipient-template]');
@@ -20,12 +18,6 @@
   function updateSimulation() {
     setActive(simulation, enabled.checked);
     if (!enabled.checked) return;
-
-    setActive(simulation.querySelector('[data-direct-consumption]'), generatorConsumes.checked);
-    setActive(simulation.querySelector('[data-custom-irradiation]'), profile.value === 'custom');
-    for (const field of simulation.querySelectorAll('[data-unit-consumption]')) {
-      if (!recipientSection.contains(field)) setActive(field, generatorConsumes.checked);
-    }
 
     setActive(simulation.querySelector('[data-recipient-count]'), rateio.checked);
     setActive(recipientSection, rateio.checked);
@@ -48,6 +40,7 @@
     }
     totalForms.value = activeCount;
     recipientSection.querySelector('[data-share-single]').hidden = activeCount !== 1;
+    recipientSection.querySelector('[data-share-multiple]').hidden = activeCount < 2;
     for (const [index, row] of Array.from(list.children).entries()) {
       const active = index < activeCount;
       setActive(row, active);
@@ -55,7 +48,7 @@
     }
   }
 
-  for (const input of [enabled, rateio, generatorConsumes, profile]) {
+  for (const input of [enabled, rateio]) {
     input.addEventListener('change', updateSimulation);
   }
   count.addEventListener('input', updateSimulation);

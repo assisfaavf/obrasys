@@ -123,8 +123,6 @@ a.module:hover { border-color: var(--module-accent); color: var(--ink); }
 .solar-financing-option { display: grid; grid-template-columns: minmax(8rem, auto) minmax(0, 1fr); gap: 0.5rem; padding-block: 0.5rem; border-top: 1px solid var(--line); }
 .solar-financing-option input[type="checkbox"], .solar-financing-toggle input[type="checkbox"] { margin-right: 0.3rem; }
 .solar-simulation { margin-top: 1rem; }
-.solar-full-row { grid-column: 1 / -1; }
-.solar-simulation textarea { width: 100%; }
 .solar-simulation caption { text-align: left; color: var(--muted); }
 .solar-simulation summary { cursor: pointer; }
 

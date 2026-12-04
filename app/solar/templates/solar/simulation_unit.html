@@ -1,19 +1,5 @@
 <div class="solar-fields">
-  <div>{{ unit.name.as_field_group }}</div>
-  <div>{{ unit.connection.as_field_group }}</div>
-  <div data-unit-consumption>{{ unit.average.as_field_group }}</div>
-  <div class="solar-full-row" data-unit-consumption>
-    <details{% if unit.monthly.value or unit.monthly.errors %} open{% endif %}>
-      <summary>Informar os 12 consumos mensais</summary>
-      {{ unit.monthly.as_field_group }}
-    </details>
-  </div>
-  <div>{{ unit.tariff.as_field_group }}</div>
-  <div>{{ unit.lighting.as_field_group }}</div>
-  <div>{{ unit.lighting_after.as_field_group }}<small>Em branco, mantém o valor da conta atual.</small></div>
-  <div>{{ unit.fio_b.as_field_group }}</div>
-  <div>{{ unit.future_charge.as_field_group }}</div>
-  <div class="solar-full-row"><label>{{ unit.protected }} {{ unit.protected.label }}</label></div>
-  {% if show_share %}<div data-unit-share>{{ unit.share.as_field_group }}</div>{% endif %}
+  <div>{{ unit.consumption.as_field_group }}</div>
+  <div data-unit-share>{{ unit.share.as_field_group }}</div>
 </div>
 {{ unit.non_field_errors }}

@@ -56,13 +56,12 @@ def append_simulation(document, simulation):
 
     payback = simulation["payback"]
     payback_text = f"{payback} meses" if payback is not None else "investimento não recuperado em 25 anos"
-    settings = simulation["settings"]
     for line in (
-        f"Início da operação: {settings['start_month']:%m/%Y}",
-        f"Produtividade média adotada: {decimal_br(settings['yield_factor'])} kWh/kWp por mês",
+        f"Início estimado da operação: {simulation['start']:%m/%Y}",
+        f"Produtividade média adotada: {decimal_br(simulation['yield_factor'])} kWh/kWp por mês",
         f"Geração estimada nos primeiros 12 meses: {decimal_br(simulation['annual'])} kWh",
         f"Investimento à vista: {money(simulation['investment'])}",
-        f"Economia líquida nos primeiros 12 meses: {money(simulation['savings'])}",
+        f"Economia nas contas nos primeiros 12 meses: {money(simulation['savings'])}",
         f"Payback simples estimado: {payback_text}",
     ):
         add_line(line)
@@ -80,7 +79,7 @@ def append_simulation(document, simulation):
     for cell, label in zip(table.rows[0].cells, ("Unidade", "Rateio", "Destinada (kWh)", "Compensada (kWh)", "Economia")):
         cell.paragraphs[0].add_run(label).bold = True
     for unit in simulation["units"]:
-        share = f"{decimal_br(unit['share'])}%" if unit["share"] else "—"
+        share = f"{decimal_br(unit['share'])}%" if unit["share"] is not None else "—"
         for cell, value in zip(table.add_row().cells, (
             unit["name"], share, decimal_br(unit["allocated"]), decimal_br(unit["compensated"]), money(unit["savings"]),
         )):
@@ -91,9 +90,12 @@ def append_simulation(document, simulation):
             cell.width = width
 
     add_line(
-        "Estimativa com variação mensal de geração e consumo. A economia considera o custo de disponibilidade, "
-        "a iluminação pública e a tarifa de compensação. A projeção mantém produtividade, tarifas e despesas "
-        "constantes, com as mudanças de compensação e a premissa tarifária após a transição.", before=10,
+        f"Perfil sazonal de Sobral, com autoconsumo de {simulation['direct_share']:.0f}% do consumo da geradora, "
+        f"limitado à produção do mês. A economia considera iluminação pública residencial, mínimo de "
+        f"{simulation['minimum_kwh']} kWh e tarifa estimada de {money(simulation['tariff'])}/kWh. "
+        f"O Fio B integral estimado é de {money(simulation['fio_b'])}/kWh, com hipótese de incidência de "
+        f"{simulation['future_share']:.0f}% a partir de 2029. O retorno usa a economia conjunta nas "
+        "faturas, com tarifas de referência constantes.", before=10,
     )
 
 
