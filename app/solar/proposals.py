@@ -8,6 +8,9 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.text import slugify
 from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.oxml import OxmlElement
+from docx.shared import Inches, Pt
 
 from utils.pdf import convert_docx_to_pdf
 
@@ -31,7 +34,70 @@ def money(value):
     return f"R$ {decimal_br(value.quantize(CENT, rounding=ROUND_HALF_UP))}"
 
 
-def build_proposal(data, *, template=TEMPLATE):
+def append_simulation(document, simulation):
+    for paragraph in reversed(document.paragraphs):
+        if paragraph.text.strip() or paragraph._element.xpath(".//w:pict | .//w:drawing"):
+            break
+        paragraph._p.getparent().remove(paragraph._p)
+
+    def add_line(text, *, before=0, after=5):
+        paragraph = document.add_paragraph(text)
+        paragraph.paragraph_format.left_indent = Inches(0.48)
+        paragraph.paragraph_format.right_indent = Inches(0.32)
+        paragraph.paragraph_format.space_before = Pt(before)
+        paragraph.paragraph_format.space_after = Pt(after)
+        return paragraph
+
+    heading = add_line("", after=12)
+    heading.paragraph_format.page_break_before = True
+    title = heading.add_run("Estimativas de geração e payback")
+    title.bold = True
+    title.font.size = Pt(14)
+
+    payback = simulation["payback"]
+    payback_text = f"{payback} meses" if payback is not None else "investimento não recuperado em 25 anos"
+    settings = simulation["settings"]
+    for line in (
+        f"Início da operação: {settings['start_month']:%m/%Y}",
+        f"Produtividade média adotada: {decimal_br(settings['yield_factor'])} kWh/kWp por mês",
+        f"Geração estimada nos primeiros 12 meses: {decimal_br(simulation['annual'])} kWh",
+        f"Investimento à vista: {money(simulation['investment'])}",
+        f"Economia líquida nos primeiros 12 meses: {money(simulation['savings'])}",
+        f"Payback simples estimado: {payback_text}",
+    ):
+        add_line(line)
+
+    caption = add_line("Energia e economia por unidade nos primeiros 12 meses", before=12)
+    caption.runs[0].bold = True
+    caption.paragraph_format.keep_with_next = True
+    table = document.add_table(rows=1, cols=5, style="Table Grid")
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    widths = tuple(Inches(width) for width in (1.68, 0.72, 1.22, 1.33, 1.14))
+    for column, width in zip(table.columns, widths):
+        column.width = width
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    for cell, label in zip(table.rows[0].cells, ("Unidade", "Rateio", "Destinada (kWh)", "Compensada (kWh)", "Economia")):
+        cell.paragraphs[0].add_run(label).bold = True
+    for unit in simulation["units"]:
+        share = f"{decimal_br(unit['share'])}%" if unit["share"] else "—"
+        for cell, value in zip(table.add_row().cells, (
+            unit["name"], share, decimal_br(unit["allocated"]), decimal_br(unit["compensated"]), money(unit["savings"]),
+        )):
+            cell.text = value
+    for row in table.rows:
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        for cell, width in zip(row.cells, widths):
+            cell.width = width
+
+    add_line(
+        "Estimativa com variação mensal de geração e consumo. A economia considera o custo de disponibilidade, "
+        "a iluminação pública e a tarifa de compensação. A projeção mantém produtividade, tarifas e despesas "
+        "constantes, com as mudanças de compensação e a premissa tarifária após a transição.", before=10,
+    )
+
+
+def build_proposal(data, *, template=TEMPLATE, simulation=None):
     today = timezone.localdate(timezone=ZoneInfo("America/Fortaleza"))
     total = data["total"]
     discount = data["discount"]
@@ -78,6 +144,9 @@ def build_proposal(data, *, template=TEMPLATE):
         heading._p.getparent().remove(heading._p)
         table._tbl.getparent().remove(table._tbl)
 
+    if simulation is not None:
+        append_simulation(document, simulation)
+
     output = BytesIO()
     document.save(output)
     output.seek(0)
@@ -85,9 +154,9 @@ def build_proposal(data, *, template=TEMPLATE):
     return output, f"proposta-solar-{customer_slug}-{today:%d-%m-%Y}.docx"
 
 
-def build_proposal_pdf(data):
+def build_proposal_pdf(data, *, simulation=None):
     # The original Word model uses floating artwork that LibreOffice positions differently.
-    output, filename = build_proposal(data, template=PDF_TEMPLATE)
+    output, filename = build_proposal(data, template=PDF_TEMPLATE, simulation=simulation)
     with TemporaryDirectory(prefix="obrasys-solar-") as directory:
         outdir = Path(directory)
         source = outdir / "proposta.docx"

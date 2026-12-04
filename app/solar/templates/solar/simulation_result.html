@@ -1,0 +1,36 @@
+<section class="card" id="estimativas" tabindex="-1">
+  <h2>Resultado estimado</h2>
+  <ul>
+    <li>Geração nos primeiros 12 meses: <strong>{{ result.annual|floatformat:"2g" }} kWh</strong></li>
+    <li>Economia líquida nos primeiros 12 meses: <strong>R$ {{ result.savings|floatformat:"2g" }}</strong></li>
+    <li>Investimento à vista: <strong>R$ {{ result.investment|floatformat:"2g" }}</strong></li>
+    <li>Payback simples: <strong>{% if result.payback != None %}{{ result.payback }} meses{% else %}investimento não recuperado em 25 anos{% endif %}</strong></li>
+  </ul>
+  <div class="table-scroll">
+    <table>
+      <caption>Energia e faturas por unidade nos primeiros 12 meses</caption>
+      <thead><tr><th>Unidade</th><th>Rateio</th><th>Energia destinada (kWh)</th><th>Compensada (kWh)</th><th>Saldo (kWh)</th><th>Sem solar (R$)</th><th>Com solar (R$)</th></tr></thead>
+      <tbody>{% for unit in result.units %}<tr>
+        <th scope="row">{{ unit.name }}</th>
+        <td>{% if unit.share %}{{ unit.share|floatformat:"-2" }}%{% else %}—{% endif %}</td>
+        <td>{{ unit.allocated|floatformat:"2g" }}</td><td>{{ unit.compensated|floatformat:"2g" }}</td>
+        <td>{{ unit.credits|floatformat:"2g" }}</td><td>{{ unit.before|floatformat:"2g" }}</td><td>{{ unit.after|floatformat:"2g" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <details>
+    <summary>Ver geração e rateio por mês</summary>
+    <div class="table-scroll">
+      <table>
+        <caption>Medidas em kWh. Valores por unidade são energia destinada no mês.</caption>
+        <thead><tr><th>Mês</th><th>Geração</th><th>Autoconsumo direto</th><th>Injetada</th>{% for unit in result.units %}<th>{{ unit.name }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for month in result.months %}<tr>
+          <th scope="row">{{ month.month|date:"m/Y" }}</th>
+          <td>{{ month.generation|floatformat:"2g" }}</td><td>{{ month.direct|floatformat:"2g" }}</td><td>{{ month.injected|floatformat:"2g" }}</td>
+          {% for unit in month.units %}<td>{{ unit.allocated|floatformat:"2g" }}</td>{% endfor %}
+        </tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+  <p class="muted">Tarifas, custos e produtividade permanecem constantes na projeção, com a mudança de compensação conforme os anos informados. O retorno considera a economia conjunta das unidades listadas.</p>
+</section>

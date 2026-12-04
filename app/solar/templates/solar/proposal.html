@@ -48,10 +48,12 @@
         {% endfor %}
       </div>
     </fieldset>
+    {% include "solar/simulation.html" %}
     <div class="actions">
       <button type="submit" name="format" value="docx" class="button primary">Gerar Word</button>
       <button type="submit" name="format" value="pdf">Gerar PDF</button>
     </div>
   </form>
   <script src="{% static 'solar/proposal.js' %}" defer></script>
+  <script src="{% static 'solar/simulation.js' %}" defer></script>
 {% endblock %}

@@ -1,0 +1,49 @@
+<fieldset>
+  <legend>Geração e payback</legend>
+  <label>{{ form.include_simulation }} {{ form.include_simulation.label }}</label>
+  <div class="solar-simulation" data-solar-simulation>
+    {{ settings.non_field_errors }}
+    <div class="solar-fields">
+      <div><label>{{ settings.rateio }} {{ settings.rateio.label }}</label>{{ settings.rateio.errors }}</div>
+      <div data-recipient-count>{{ settings.recipient_count.as_field_group }}</div>
+      <div><label>{{ settings.generator_consumes }} {{ settings.generator_consumes.label }}</label></div>
+      <div data-direct-consumption>{{ settings.self_consumption.as_field_group }}</div>
+    </div>
+    <section class="card">
+      <h2>Unidade geradora</h2>
+      <p class="muted">Preencha os valores da fatura de baixa tensão. A tarifa após a transição é uma premissa da projeção, aplicada a partir de 2029 no cenário geral.</p>
+      {% include "solar/simulation_unit.html" with unit=generator %}
+    </section>
+    <section class="card" data-solar-recipients>
+      <h2>Unidades beneficiárias</h2>
+      <p class="muted" data-share-note>O rateio por percentual usa o excedente após a compensação da geradora. Use esta simulação para autoconsumo remoto de mesma titularidade, com faturas convencionais de baixa tensão.</p>
+      <p class="muted" data-share-single>A única beneficiária recebe 100% do excedente.</p>
+      {{ recipients.management_form }}
+      {{ recipients.non_form_errors }}
+      <div data-recipient-list>
+        {% for unit in recipients %}
+          <fieldset data-recipient><legend>Beneficiária {{ forloop.counter }}</legend>
+            {% include "solar/simulation_unit.html" with unit=unit show_share=True %}
+          </fieldset>
+        {% endfor %}
+      </div>
+      <template data-recipient-template>
+        <fieldset data-recipient><legend></legend>
+          {% include "solar/simulation_unit.html" with unit=recipients.empty_form show_share=True %}
+        </fieldset>
+      </template>
+    </section>
+    <section class="card">
+      <h2>Premissas da geração</h2>
+      <div class="solar-fields">
+        <div>{{ settings.start_month.as_field_group }}</div>
+        <div>{{ settings.yield_factor.as_field_group }}</div>
+        <div>{{ settings.profile.as_field_group }}</div>
+        <div>{{ settings.operating_cost.as_field_group }}</div>
+        <div class="solar-full-row" data-custom-irradiation>{{ settings.custom_irradiation.as_field_group }}</div>
+      </div>
+    </section>
+    <button type="submit" name="format" value="calculate">Calcular estimativas</button>
+    {% if result %}{% include "solar/simulation_result.html" %}{% endif %}
+  </div>
+</fieldset>
