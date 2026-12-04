@@ -5,6 +5,9 @@ from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory, SimpleTestCase
 from django.urls import resolve, reverse
 from docx import Document
+from lxml import etree
+
+from .proposals import TEMPLATE
 
 
 class ProposalTests(SimpleTestCase):
@@ -60,6 +63,19 @@ class ProposalTests(SimpleTestCase):
         ))
         rows = [[cell.text for cell in row.cells] for row in document.tables[0].rows]
         self.assertEqual(rows[1:], [["24", "R$ 726,00"], ["36", "R$ 530,25"]])
+
+    def test_proposal_preserves_header_and_signature_with_or_without_financing(self):
+        template = Document(TEMPLATE)
+        header = template.sections[0].header
+        signature, = template._element.xpath(".//w:pict")
+        self.assertTrue(header._element.xpath(".//w:object"))
+
+        for options in ({}, {"financing": "on", "include_36": "on"}):
+            with self.subTest(financing=bool(options)):
+                generated = self.read_proposal(self.submit(**options))
+                self.assertEqual(generated.sections[0].header.part.blob, header.part.blob)
+                generated_signature, = generated._element.xpath(".//w:pict")
+                self.assertEqual(etree.tostring(generated_signature), etree.tostring(signature))
 
     def test_financing_requires_a_term_and_validates_selected_override(self):
         response = self.submit(financing="on")
