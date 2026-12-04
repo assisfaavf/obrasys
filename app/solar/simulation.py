@@ -92,8 +92,10 @@ def simulate(*, power, investment, start, generator, recipients):
     credits = [deque() for _ in units]
     annual = power * YIELD_FACTOR * 12
     first_year = []
-    cumulative = ZERO
+    investment = rounded(investment)
+    balance = -investment if investment else ZERO
     payback = 0 if investment == 0 else None
+    cash_flow = [{"month": None, "savings": ZERO, "remaining": investment, "balance": balance, "payback": payback == 0}]
     year = None
 
     for index in range(HORIZON_MONTHS):
@@ -113,11 +115,17 @@ def simulate(*, power, investment, start, generator, recipients):
         for pos, unit in enumerate(recipients, 1):
             month_units.append(bill(unit, month, unit.consumption, surplus * unit.share / 100, credits[pos], index))
         net = sum((unit["savings"] for unit in month_units), ZERO)
-        cumulative += net
-        if payback is None and cumulative >= investment:
+        balance += net
+        if payback is None and balance >= 0:
             payback = index + 1
+        cash_flow.append({
+            "month": month, "savings": net, "remaining": max(ZERO, -balance),
+            "balance": balance, "payback": payback == index + 1,
+        })
         if index < 12:
             first_year.append({"month": month, "generation": generated, "direct": direct, "injected": injected, "units": month_units, "net": net})
+        if payback is not None and index + 1 >= payback + 12:
+            break
 
     summaries = []
     for pos, unit in enumerate(units):
@@ -129,7 +137,7 @@ def simulate(*, power, investment, start, generator, recipients):
     return {
         "annual": sum((month["generation"] for month in first_year), ZERO),
         "savings": sum((month["net"] for month in first_year), ZERO), "payback": payback,
-        "units": summaries, "months": first_year, "investment": investment, "start": start,
+        "units": summaries, "months": first_year, "cash_flow": cash_flow, "investment": investment, "start": start,
         "yield_factor": YIELD_FACTOR, "tariff": ENERGY_TARIFF, "fio_b": FIO_B,
         "minimum_kwh": MINIMUM_KWH, "direct_share": DIRECT_CONSUMPTION_SHARE * 100,
         "future_share": FUTURE_FACTOR * 100,

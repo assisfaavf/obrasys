@@ -34,6 +34,25 @@ def money(value):
     return f"R$ {decimal_br(value.quantize(CENT, rounding=ROUND_HALF_UP))}"
 
 
+def add_simulation_table(document, columns, rows):
+    table = document.add_table(rows=1, cols=len(columns), style="Table Grid")
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    for column, (_, width) in zip(table.columns, columns):
+        column.width = Inches(width)
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    for cell, (label, _) in zip(table.rows[0].cells, columns):
+        cell.paragraphs[0].add_run(label).bold = True
+    for values, highlighted in rows:
+        row = table.add_row()
+        for cell, value in zip(row.cells, values):
+            cell.paragraphs[0].add_run(value).bold = highlighted
+    for row in table.rows:
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        for cell, (_, width) in zip(row.cells, columns):
+            cell.width = Inches(width)
+
+
 def append_simulation(document, simulation):
     for paragraph in reversed(document.paragraphs):
         if paragraph.text.strip() or paragraph._element.xpath(".//w:pict | .//w:drawing"):
@@ -69,25 +88,15 @@ def append_simulation(document, simulation):
     caption = add_line("Energia e economia por unidade nos primeiros 12 meses", before=12)
     caption.runs[0].bold = True
     caption.paragraph_format.keep_with_next = True
-    table = document.add_table(rows=1, cols=5, style="Table Grid")
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    table.autofit = False
-    widths = tuple(Inches(width) for width in (1.68, 0.72, 1.22, 1.33, 1.14))
-    for column, width in zip(table.columns, widths):
-        column.width = width
-    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
-    for cell, label in zip(table.rows[0].cells, ("Unidade", "Rateio", "Destinada (kWh)", "Compensada (kWh)", "Economia")):
-        cell.paragraphs[0].add_run(label).bold = True
+    unit_rows = []
     for unit in simulation["units"]:
         share = f"{decimal_br(unit['share'])}%" if unit["share"] is not None else "—"
-        for cell, value in zip(table.add_row().cells, (
+        unit_rows.append(((
             unit["name"], share, decimal_br(unit["allocated"]), decimal_br(unit["compensated"]), money(unit["savings"]),
-        )):
-            cell.text = value
-    for row in table.rows:
-        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
-        for cell, width in zip(row.cells, widths):
-            cell.width = width
+        ), False))
+    add_simulation_table(document, (
+        ("Unidade", 1.68), ("Rateio", 0.72), ("Destinada (kWh)", 1.22), ("Compensada (kWh)", 1.33), ("Economia", 1.14),
+    ), unit_rows)
 
     add_line(
         f"Perfil sazonal de Sobral, com autoconsumo de {simulation['direct_share']:.0f}% do consumo da geradora, "
@@ -97,6 +106,19 @@ def append_simulation(document, simulation):
         f"{simulation['future_share']:.0f}% a partir de 2029. O retorno usa a economia conjunta nas "
         "faturas, com tarifas de referência constantes.", before=10,
     )
+
+    caption = add_line("Retorno do investimento mês a mês", before=12)
+    caption.runs[0].bold = True
+    caption.paragraph_format.keep_with_next = True
+    timeline_rows = []
+    for row in simulation["cash_flow"]:
+        period = f"{row['month']:%m/%Y}" if row["month"] else "Investimento inicial"
+        if row["payback"]:
+            period += "\nInvestimento recuperado"
+        timeline_rows.append(((period, money(row["savings"]), money(row["remaining"]), money(row["balance"])), row["payback"]))
+    add_simulation_table(document, (
+        ("Período", 1.95), ("Economia do mês", 1.25), ("Saldo a recuperar", 1.33), ("Resultado acumulado", 1.56),
+    ), timeline_rows)
 
 
 def build_proposal(data, *, template=TEMPLATE, simulation=None):

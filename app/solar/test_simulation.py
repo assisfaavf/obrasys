@@ -8,7 +8,7 @@ from django.test import RequestFactory, SimpleTestCase
 from django.urls import resolve, reverse
 from docx import Document
 
-from .simulation import SOBRAL_IRRADIATION, Unit, bill, estimated_lighting, projected_generation, simulate
+from .simulation import HORIZON_MONTHS, SOBRAL_IRRADIATION, Unit, bill, estimated_lighting, projected_generation, simulate
 
 
 D = Decimal
@@ -55,6 +55,30 @@ class SimulationTests(SimpleTestCase):
         self.assertEqual(first["direct"], first["generation"])
         self.assertEqual(first["injected"], 0)
 
+    def test_cash_flow_crosses_zero_and_continues_for_twelve_months(self):
+        scenario = dict(power=D(6), generator=Unit("Geradora", D(600)), recipients=(), start=date(2027, 12, 1))
+        sample = simulate(investment=D(0), **scenario)
+        investment = sample["cash_flow"][1]["savings"] + sample["cash_flow"][2]["savings"]
+        result = simulate(investment=investment, **scenario)
+        initial, first, recovered, profitable, *_ = result["cash_flow"]
+        self.assertEqual(initial["balance"], -investment)
+        self.assertEqual(first["balance"], first["savings"] - investment)
+        self.assertEqual(first["remaining"], -first["balance"])
+        self.assertEqual(result["payback"], 2)
+        self.assertEqual(recovered["month"], date(2028, 1, 1))
+        self.assertTrue(recovered["payback"])
+        self.assertEqual(recovered["balance"], 0)
+        self.assertGreater(profitable["balance"], 0)
+        self.assertEqual(profitable["remaining"], 0)
+        self.assertEqual(len(result["cash_flow"]), 1 + result["payback"] + 12)
+
+    def test_unrecovered_investment_keeps_the_full_projection(self):
+        result = simulate(power=D(6), investment=D(20000), generator=Unit("Geradora", D(0)),
+                          recipients=(), start=date(2027, 1, 1))
+        self.assertIsNone(result["payback"])
+        self.assertEqual(len(result["cash_flow"]), 1 + HORIZON_MONTHS)
+        self.assertEqual(result["cash_flow"][-1]["remaining"], D(20000))
+
 
 class SimulationFormTests(SimpleTestCase):
     def submit(self, count, shares, **extra):
@@ -95,8 +119,19 @@ class SimulationFormTests(SimpleTestCase):
         document = Document(BytesIO(b"".join(result.streaming_content)))
         self.assertTrue(document._element.xpath(".//w:pict"))
         self.assertTrue(any(p.text == "Estimativas de geração e payback" for p in document.paragraphs))
-        rows = [[cell.text for cell in row.cells] for row in document.tables[-1].rows]
+        units, cash_flow = document.tables[-2:]
+        rows = [[cell.text for cell in row.cells] for row in units.rows]
         self.assertEqual([row[:2] for row in rows[2:]], [["Beneficiária 1", "60,00%"], ["Beneficiária 2", "40,00%"]])
+        self.assertEqual([cell.text for cell in cash_flow.rows[1].cells], [
+            "Investimento inicial", "R$ 0,00", "R$ 20.000,00", "R$ -20.000,00",
+        ])
+        self.assertTrue(any("Investimento recuperado" in row.cells[0].text for row in cash_flow.rows))
+
+    def test_cash_flow_is_rendered_with_the_payback_month_highlighted(self):
+        response = self.submit(2, ("60", "40"))
+        self.assertContains(response, "Retorno do investimento mês a mês")
+        self.assertContains(response, "-20.000,00", count=1)
+        self.assertContains(response, 'class="solar-payback-row"', count=1)
 
     def test_simulation_without_rateio_or_local_consumption_ignores_hidden_fields(self):
         response = self.submit(0, (), rateio="", generator_consumption="0", recipient_count="inválido")

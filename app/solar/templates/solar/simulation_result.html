@@ -6,6 +6,18 @@
     <li>Investimento à vista: <strong>R$ {{ result.investment|floatformat:"2g" }}</strong></li>
     <li>Payback simples: <strong>{% if result.payback != None %}{{ result.payback }} meses{% else %}investimento não recuperado em 25 anos{% endif %}</strong></li>
   </ul>
+  <h3 id="solar-cash-flow">Retorno do investimento mês a mês</h3>
+  <p class="muted" id="solar-cash-flow-note">A economia de cada mês abate o valor pago à vista. O saldo acumulado fica positivo depois de recuperar o investimento. A tabela mostra até 12 meses após o retorno, dentro da projeção de 25 anos.</p>
+  <div class="table-scroll solar-cash-flow" tabindex="0" role="region" aria-labelledby="solar-cash-flow">
+    <table aria-describedby="solar-cash-flow-note">
+      <thead><tr><th scope="col">Período</th><th scope="col">Economia do mês (R$)</th><th scope="col">Saldo a recuperar (R$)</th><th scope="col">Resultado acumulado (R$)</th></tr></thead>
+      <tbody>{% for row in result.cash_flow %}<tr{% if row.payback %} class="solar-payback-row"{% endif %}>
+        <th scope="row">{% if row.month %}{{ row.month|date:"m/Y" }}{% else %}Investimento inicial{% endif %}{% if row.payback %}<small>Investimento recuperado</small>{% endif %}</th>
+        <td>{{ row.savings|floatformat:"2g" }}</td><td>{{ row.remaining|floatformat:"2g" }}</td>
+        <td>{{ row.balance|floatformat:"2g" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
   <div class="table-scroll">
     <table>
       <caption>Energia e faturas por unidade nos primeiros 12 meses</caption>
