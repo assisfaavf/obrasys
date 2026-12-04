@@ -1,12 +1,15 @@
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.text import slugify
 from docx import Document
+
+from utils.pdf import convert_docx_to_pdf
 
 
 FINANCING_FACTORS = {
@@ -16,6 +19,7 @@ FINANCING_FACTORS = {
     60: Decimal("0.0281719"),
 }
 TEMPLATE = Path(__file__).parent / "assets" / "proposta_solar.docx"
+PDF_TEMPLATE = TEMPLATE.with_name("proposta_solar_pdf.docx")
 CENT = Decimal("0.01")
 
 
@@ -27,7 +31,7 @@ def money(value):
     return f"R$ {decimal_br(value.quantize(CENT, rounding=ROUND_HALF_UP))}"
 
 
-def build_proposal(data):
+def build_proposal(data, *, template=TEMPLATE):
     today = timezone.localdate(timezone=ZoneInfo("America/Fortaleza"))
     total = data["total"]
     discount = data["discount"]
@@ -52,7 +56,7 @@ def build_proposal(data):
             f"ou 10x de {money(total / 10)} sem juros."
         ),
     }
-    document = Document(TEMPLATE)
+    document = Document(template)
     for paragraph in document.paragraphs:
         for run in paragraph.runs:
             if run.text in replacements:
@@ -79,3 +83,14 @@ def build_proposal(data):
     output.seek(0)
     customer_slug = slugify(data["customer"]) or "cliente"
     return output, f"proposta-solar-{customer_slug}-{today:%d-%m-%Y}.docx"
+
+
+def build_proposal_pdf(data):
+    # The original Word model uses floating artwork that LibreOffice positions differently.
+    output, filename = build_proposal(data, template=PDF_TEMPLATE)
+    with TemporaryDirectory(prefix="obrasys-solar-") as directory:
+        outdir = Path(directory)
+        source = outdir / "proposta.docx"
+        source.write_bytes(output.getbuffer())
+        pdf = convert_docx_to_pdf(source, outdir, timeout=45).read_bytes()
+    return BytesIO(pdf), Path(filename).with_suffix(".pdf").name

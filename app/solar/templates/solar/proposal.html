@@ -48,7 +48,10 @@
         {% endfor %}
       </div>
     </fieldset>
-    <button type="submit" class="button primary">Gerar proposta Word</button>
+    <div class="actions">
+      <button type="submit" name="format" value="docx" class="button primary">Gerar Word</button>
+      <button type="submit" name="format" value="pdf">Gerar PDF</button>
+    </div>
   </form>
   <script src="{% static 'solar/proposal.js' %}" defer></script>
 {% endblock %}

@@ -1,4 +1,5 @@
 from io import BytesIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
@@ -45,6 +46,7 @@ class ProposalTests(SimpleTestCase):
         response = resolve(self.url).func(request)
         self.assertContains(response, "Incluir financiamento")
         self.assertContains(response, 'name="include_60"')
+        self.assertContains(response, "Gerar PDF")
 
     def test_proposal_without_financing_ignores_installment_inputs(self):
         document = self.read_proposal(self.submit(include_24="on", amount_24="inválido"))
@@ -76,6 +78,30 @@ class ProposalTests(SimpleTestCase):
                 self.assertEqual(generated.sections[0].header.part.blob, header.part.blob)
                 generated_signature, = generated._element.xpath(".//w:pict")
                 self.assertEqual(etree.tostring(generated_signature), etree.tostring(signature))
+
+    def test_pdf_download_uses_selected_financing_and_inline_artwork(self):
+        def convert(source, directory, *, timeout):
+            document = Document(source)
+            self.assertTrue(document.sections[0].header._element.xpath(".//w:drawing"))
+            self.assertEqual(len(document.inline_shapes), 1)
+            rows = [[cell.text for cell in row.cells] for row in document.tables[0].rows]
+            self.assertEqual(rows[1:], [["36", "R$ 530,25"]])
+            result = directory / "proposta.pdf"
+            result.write_bytes(b"%PDF-mock")
+            return result
+
+        with patch("solar.proposals.convert_docx_to_pdf", side_effect=convert):
+            response = self.submit(format="pdf", financing="on", include_36="on", amount_36="530,25")
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn('attachment; filename="proposta-solar-cliente-teste-', response["Content-Disposition"])
+        self.assertTrue(response["Content-Disposition"].endswith('.pdf"'))
+        self.assertEqual(b"".join(response.streaming_content), b"%PDF-mock")
+
+    def test_pdf_conversion_failure_leaves_form_available(self):
+        with patch("solar.proposals.convert_docx_to_pdf", side_effect=FileNotFoundError), self.assertLogs("solar.views"):
+            response = self.submit(format="pdf")
+        self.assertContains(response, "Tente novamente ou baixe a proposta em Word", status_code=503)
+        self.assertContains(response, 'value="Cliente Teste"', status_code=503)
 
     def test_financing_requires_a_term_and_validates_selected_override(self):
         response = self.submit(financing="on")
