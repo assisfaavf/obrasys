@@ -1,0 +1,63 @@
+<section class="card" id="estimativas" tabindex="-1">
+  <h2>Resultado estimado</h2>
+  <ul>
+    <li>Geração nos primeiros 12 meses: <strong>{{ result.annual|floatformat:"2g" }} kWh</strong></li>
+    <li>Economia nas contas nos primeiros 12 meses: <strong>R$ {{ result.savings|floatformat:"2g" }}</strong></li>
+    <li>Investimento à vista: <strong>R$ {{ result.investment|floatformat:"2g" }}</strong></li>
+    <li>Payback simples: <strong>{% if result.payback != None %}{{ result.payback }} meses{% else %}investimento não recuperado em 25 anos{% endif %}</strong></li>
+  </ul>
+  <h3 id="solar-cash-flow">Retorno do investimento mês a mês</h3>
+  <p class="muted" id="solar-cash-flow-note">A economia de cada mês abate o valor pago à vista. O saldo acumulado fica positivo depois de recuperar o investimento. A tabela mostra até 12 meses após o retorno, dentro da projeção de 25 anos.</p>
+  <div class="table-scroll solar-cash-flow" tabindex="0" role="region" aria-labelledby="solar-cash-flow">
+    <table aria-describedby="solar-cash-flow-note">
+      <thead><tr><th scope="col">Período</th><th scope="col">Economia do mês (R$)</th><th scope="col">Saldo a recuperar (R$)</th><th scope="col">Resultado acumulado (R$)</th></tr></thead>
+      <tbody>{% for row in result.cash_flow %}<tr{% if row.payback %} class="solar-payback-row"{% endif %}>
+        <th scope="row">{% if row.month %}{{ row.month|date:"m/Y" }}{% else %}Investimento inicial{% endif %}{% if row.payback %}<small>Investimento recuperado</small>{% endif %}</th>
+        <td>{{ row.savings|floatformat:"2g" }}</td><td>{{ row.remaining|floatformat:"2g" }}</td>
+        <td>{{ row.balance|floatformat:"2g" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <caption>Energia e faturas por unidade nos primeiros 12 meses</caption>
+      <thead><tr><th>Unidade</th><th>Rateio</th><th>Energia destinada (kWh)</th><th>Compensada (kWh)</th><th>Saldo (kWh)</th><th>Sem solar (R$)</th><th>Com solar (R$)</th></tr></thead>
+      <tbody>{% for unit in result.units %}<tr>
+        <th scope="row">{{ unit.name }}</th>
+        <td>{% if unit.share != None %}{{ unit.share|floatformat:"-2" }}%{% else %}—{% endif %}</td>
+        <td>{{ unit.allocated|floatformat:"2g" }}</td><td>{{ unit.compensated|floatformat:"2g" }}</td>
+        <td>{{ unit.credits|floatformat:"2g" }}</td><td>{{ unit.before|floatformat:"2g" }}</td><td>{{ unit.after|floatformat:"2g" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <details>
+    <summary>Ver geração e rateio por mês</summary>
+    <div class="table-scroll">
+      <table>
+        <caption>Medidas em kWh. Valores por unidade são energia destinada no mês.</caption>
+        <thead><tr><th>Mês</th><th>Geração</th><th>Autoconsumo direto</th><th>Injetada</th>{% for unit in result.units %}<th>{{ unit.name }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for month in result.months %}<tr>
+          <th scope="row">{{ month.month|date:"m/Y" }}</th>
+          <td>{{ month.generation|floatformat:"2g" }}</td><td>{{ month.direct|floatformat:"2g" }}</td><td>{{ month.injected|floatformat:"2g" }}</td>
+          {% for unit in month.units %}<td>{{ unit.allocated|floatformat:"2g" }}</td>{% endfor %}
+        </tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+  <details>
+    <summary>Ver tarifas e premissas usadas</summary>
+    <p>O cálculo usa {{ result.yield_factor|floatformat:"0" }} kWh/kWp por mês em média, com a sazonalidade de Sobral. O autoconsumo direto é estimado em {{ result.direct_share|floatformat:"0" }}% do consumo médio da geradora, limitado à produção de cada mês.</p>
+    <p>A referência residencial da Enel Ceará é de R$ {{ result.tariff|floatformat:"2" }} por kWh consumido, com mínimo de {{ result.minimum_kwh }} kWh e Fio B integral estimado em R$ {{ result.fio_b|floatformat:"2" }}/kWh. A projeção adota {{ result.future_share|floatformat:"0" }}% do Fio B a partir de 2029 como hipótese.</p>
+    <p>A contribuição de iluminação pública é estimada pela faixa residencial de consumo da rede em Sobral, antes de abater os créditos. O retorno usa a economia conjunta nas faturas, com tarifas de referência constantes.</p>
+    <div class="table-scroll">
+      <table>
+        <caption>Cobranças estimadas nos primeiros 12 meses (R$)</caption>
+        <thead><tr><th>Unidade</th><th>Iluminação sem solar</th><th>Iluminação com solar</th><th>Fio B na energia compensada</th></tr></thead>
+        <tbody>{% for unit in result.units %}<tr>
+          <th scope="row">{{ unit.name }}</th><td>{{ unit.lighting_before|floatformat:"2g" }}</td>
+          <td>{{ unit.lighting_after|floatformat:"2g" }}</td><td>{{ unit.compensation_cost|floatformat:"2g" }}</td>
+        </tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+</section>

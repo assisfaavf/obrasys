@@ -122,6 +122,15 @@ a.module:hover { border-color: var(--module-accent); color: var(--ink); }
 .solar-financing-options { margin-top: 0.75rem; }
 .solar-financing-option { display: grid; grid-template-columns: minmax(8rem, auto) minmax(0, 1fr); gap: 0.5rem; padding-block: 0.5rem; border-top: 1px solid var(--line); }
 .solar-financing-option input[type="checkbox"], .solar-financing-toggle input[type="checkbox"] { margin-right: 0.3rem; }
+.solar-simulation { margin-top: 1rem; }
+.solar-simulation caption { text-align: left; color: var(--muted); }
+.solar-simulation summary { cursor: pointer; }
+.solar-cash-flow { max-height: 24rem; overflow: auto; border: 1px solid var(--line); margin-bottom: 1.5rem; }
+.solar-cash-flow table { margin: 0; min-width: 31rem; }
+.solar-cash-flow thead { position: sticky; top: 0; }
+.solar-cash-flow td { text-align: right; font-variant-numeric: tabular-nums; }
+.solar-cash-flow th small { display: block; font-weight: 600; }
+.solar-payback-row > th, .solar-payback-row > td, .solar-payback-row:hover > td { background: var(--green-light); }
 
 @media (max-width: 960px) {
   .module-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

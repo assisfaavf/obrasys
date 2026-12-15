@@ -34,6 +34,7 @@ class ProposalForm(forms.Form):
         label="Desconto à vista (%)", localize=True, min_value=0, max_value=100, max_digits=5, decimal_places=2, initial=0,
     )
     financing = forms.BooleanField(label="Incluir financiamento", required=False)
+    include_simulation = forms.BooleanField(label="Incluir estimativas de geração e payback", required=False)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
