@@ -1,0 +1,103 @@
+{% extends "billing/base.html" %}
+{% load static %}
+
+{% block title %}Recebimento de materiais | Obrasys{% endblock %}
+
+{% block content %}
+  <h1>Recebimento de materiais</h1>
+  <div class="actions"><a href="{% if project %}{% url 'stock:project_stock' project.pk %}{% else %}{% url 'stock:reports_home' %}{% endif %}">Voltar ao estoque</a></div>
+
+  <section class="card">
+    <h2>Importar XML da NF-e</h2>
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      {{ invoice.as_p }}
+      <button type="submit" name="action" value="invoice" class="button primary">Ler XML e conferir</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Registrar entrada sem nota</h2>
+    <p>Para materiais que sa&iacute;ram de outro estoque do Obrasys, use uma transfer&ecirc;ncia.</p>
+    <form method="post" data-receipt-catalog="{{ catalog_url }}" data-destination-id="id_manual-destination">
+      {% csrf_token %}
+      {{ manual.as_p }}
+      <p data-catalog-status role="status"></p>
+      {{ items.management_form }}
+      {{ items.non_form_errors }}
+      <div id="receipt-materials">
+        {% for item in items %}
+          <fieldset>
+            <legend>Material {{ forloop.counter }}</legend>
+            {% include "stock/receiving/material_fields.html" with material_form=item %}
+            {{ item.original_unit.as_field_group }}
+            {{ item.original_quantity.as_field_group }}
+          </fieldset>
+        {% endfor %}
+      </div>
+      <template id="receipt-material-template">
+        <fieldset>
+          <legend></legend>
+          {% with item=items.empty_form %}
+            {% include "stock/receiving/material_fields.html" with material_form=item %}
+            {{ item.original_unit.as_field_group }}
+            {{ item.original_quantity.as_field_group }}
+          {% endwith %}
+        </fieldset>
+      </template>
+      <div class="actions">
+        <button type="button" id="receipt-add-material">Adicionar material</button>
+        <button type="submit" name="action" value="manual" class="button primary">Conferir entrada sem nota</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Recebimentos recentes</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Recebimento</th><th>Origem</th><th>Destino</th><th>Itens</th><th>Situa&ccedil;&atilde;o</th></tr></thead>
+        <tbody>
+          {% for receipt in receipts %}
+            <tr>
+            <td><a href="{% if project %}{% url 'stock:project_receipt_review' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_review' receipt.pk %}{% endif %}">#{{ receipt.pk }}{% if receipt.invoice_number %} · NF-e {{ receipt.invoice_number }}{% endif %}</a></td>
+              <td>{{ receipt.source }}</td>
+            <td>{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
+              <td>{{ receipt.item_count }}</td>
+              <td>{% if receipt.confirmed_at %}Confirmado{% else %}A conferir{% endif %}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="5">Nenhum recebimento registrado.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <script>
+    const addMaterial = document.getElementById("receipt-add-material");
+    const totalMaterials = document.getElementById("id_materials-TOTAL_FORMS");
+    const maxMaterials = Number(document.getElementById("id_materials-MAX_NUM_FORMS").value);
+    addMaterial.disabled = Number(totalMaterials.value) >= maxMaterials;
+    addMaterial.addEventListener("click", () => {
+      const index = Number(totalMaterials.value);
+      if (index >= maxMaterials) return;
+      const row = document.getElementById("receipt-material-template").content.cloneNode(true);
+      for (const element of row.querySelectorAll("[name], [id], [for], [aria-controls]")) {
+        for (const attribute of ["name", "id", "for", "aria-controls"]) {
+          if (element.hasAttribute(attribute)) {
+            element.setAttribute(attribute, element.getAttribute(attribute).replace("__prefix__", index));
+          }
+        }
+      }
+      row.querySelector("legend").textContent = "Material " + (index + 1);
+      const select = row.querySelector("select");
+      const materials = document.getElementById("receipt-materials");
+      materials.append(row);
+      materials.dispatchEvent(new Event("stock:materials-added", { bubbles: true }));
+      totalMaterials.value = index + 1;
+      addMaterial.disabled = index + 1 >= maxMaterials;
+      select.focus();
+    });
+  </script>
+  <script src="{% static 'stock/receiving_material_search.js' %}" defer></script>
+{% endblock %}

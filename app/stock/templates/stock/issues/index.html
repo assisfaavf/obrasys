@@ -1,0 +1,32 @@
+{% extends "billing/base.html" %}
+{% block title %}Saídas por aplicação{% endblock %}
+{% block content %}
+  <h1>Saídas por aplicação</h1>
+  <p><a href="{% if project_id %}{% url 'stock:project_stock' project_id %}{% else %}{% url 'stock:reports_home' %}{% endif %}">Voltar ao estoque</a></p>
+  <h2>Registrar saída</h2>
+  <div class="actions">
+    {% for location in locations %}
+      <a class="button" href="{% if project_id %}{% url 'stock:project_issue_create' project_id location.pk %}{% else %}{% url 'stock:issue_create' location.pk %}{% endif %}">{{ location }}</a>
+    {% empty %}
+      <p>Habilite as saídas por aplicação em um almoxarifado da obra no cadastro de locais de estoque.</p>
+    {% endfor %}
+  </div>
+  <h2>Saídas registradas</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Saída</th><th>Data</th><th>Almoxarifado</th><th>Local</th><th>Disciplina</th><th>Situação</th></tr></thead>
+      <tbody>
+        {% for issue in issues %}
+          <tr>
+            <td><a href="{% if project_id %}{% url 'stock:project_issue_detail' project_id issue.pk %}{% else %}{% url 'stock:issue_detail' issue.pk %}{% endif %}">#{{ issue.pk }}</a></td>
+            <td>{{ issue.application_date|date:"d/m/Y" }}</td>
+            <td>{{ issue.location }}</td><td>{{ issue.project_location }}</td><td>{{ issue.discipline }}</td>
+            <td>{% if issue.confirmed_at %}Confirmada{% else %}A conferir{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6">Nenhuma saída registrada.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

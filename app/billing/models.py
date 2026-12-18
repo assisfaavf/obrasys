@@ -272,12 +272,31 @@ class MeasurementLine(models.Model):
         elif self.generated_from_line_id:
             raise ValidationError("Somente linhas geradas podem ter generated_from_line.")
 
+        if self.pk and self.histories.filter(stock_allocations__isnull=False).exists():
+            original = MeasurementLine.objects.get(pk=self.pk)
+            if (self.item_id, self.location_id, self.extra_unit_id, self.extra_description) != (
+                original.item_id, original.location_id, original.extra_unit_id, original.extra_description,
+            ):
+                raise ValidationError("Desvincule as saídas de estoque antes de alterar o item ou o local da medição.")
+
         if not self.is_generated_additional and self.additional_materials_base_qty > (self.qty_period or Decimal("0")):
             raise ValidationError("additional_materials_base_qty nao pode exceder qty_period.")
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
+        user = kwargs.pop("stock_user", None)
+        sync_stock = kwargs.pop("sync_stock", True)
+        from stock.measurement_posting import synchronize_measurement_stock
+
+        with transaction.atomic():
+            if self.period_id:
+                MeasurementPeriod.objects.select_for_update().get(pk=self.period_id)
+            previous_quantity = (
+                MeasurementLine.objects.filter(pk=self.pk).values_list("qty_period", flat=True).first() if self.pk else None
+            )
+            self.full_clean()
+            super().save(*args, **kwargs)
+            if sync_stock:
+                synchronize_measurement_stock(self, user=user, previous_quantity=previous_quantity)
 
     def delete(self, *args, **kwargs):
         with transaction.atomic():
@@ -366,6 +385,11 @@ class MeasurementLineHistory(models.Model):
 
         if self.is_generated_additional_entry and self.additional_materials_quantity > 0:
             raise ValidationError("Entradas geradas nao podem manter additional_materials_quantity.")
+
+        if self.pk:
+            allocated = self.stock_allocations.aggregate(total=models.Sum("measured_quantity"))["total"]
+            if allocated is not None and self.quantity_added < allocated:
+                raise ValidationError("A quantidade está abaixo das saídas vinculadas. Revise os vínculos primeiro.")
 
     def save(self, *args, **kwargs):
         self.full_clean()

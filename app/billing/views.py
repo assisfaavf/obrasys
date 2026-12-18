@@ -53,6 +53,7 @@ from core.services import apply_location_template_to_project
 from exports.models import ExportStatus
 from exports.services import generate_sienge_master, generate_sienge_snapshot, generate_xlsx_boletim
 from pricing.models import AdjustmentApplyTo
+from stock.models import MeasurementStockPosting
 from utils.paths import get_template_path
 
 
@@ -505,7 +506,7 @@ def measurement_detail_view(request, measurement_id: int):
                 return redirect("billing:measurement_detail", measurement_id=period.id)
             extra_form = ExtraLineForm(request.POST, period=period, prefix="extra")
             if extra_form.is_valid():
-                extra_form.save()
+                extra_form.save(commit=False).save(stock_user=request.user)
                 messages.success(request, "Linha extra adicionada.")
                 return redirect("billing:measurement_detail", measurement_id=period.id)
 
@@ -691,6 +692,7 @@ def measurement_detail_view(request, measurement_id: int):
         {
             "period": period,
             "is_draft": is_draft,
+            "stock_pending_count": MeasurementStockPosting.objects.filter(line__period=period).exclude(pending_reason="").count(),
             "boletim_template_available": boletim_template_available,
             "boletim_template_error": boletim_template_error,
             "sienge_template_available": sienge_template_available,
@@ -910,21 +912,25 @@ def measurement_line_edit_view(request, line_id: int):
             return redirect("billing:line_edit", line_id=line.id)
         form = form_class(request.POST, instance=line, period=period)
         if form.is_valid():
-            if line.line_kind == MeasurementLineKind.EXTRA:
-                form.save()
+            try:
+                if line.line_kind == MeasurementLineKind.EXTRA:
+                    form.save(commit=False).save(stock_user=request.user)
+                else:
+                    update_contracted_line(
+                        line=line,
+                        item=form.cleaned_data["item"],
+                        location=form.cleaned_data.get("location"),
+                        qty_period=form.cleaned_data["qty_period"],
+                        note=form.cleaned_data.get("note", ""),
+                        excess_justification=form.cleaned_data.get("excess_justification", ""),
+                        use_additional_materials=form.cleaned_data.get("use_additional_materials", False),
+                        created_by=request.user,
+                    )
+            except ValidationError as exc:
+                form.add_error(None, exc)
             else:
-                update_contracted_line(
-                    line=line,
-                    item=form.cleaned_data["item"],
-                    location=form.cleaned_data.get("location"),
-                    qty_period=form.cleaned_data["qty_period"],
-                    note=form.cleaned_data.get("note", ""),
-                    excess_justification=form.cleaned_data.get("excess_justification", ""),
-                    use_additional_materials=form.cleaned_data.get("use_additional_materials", False),
-                    created_by=request.user,
-                )
-            messages.success(request, "Linha atualizada.")
-            return redirect("billing:measurement_detail", measurement_id=period.id)
+                messages.success(request, "Linha atualizada.")
+                return redirect("billing:measurement_detail", measurement_id=period.id)
     elif form_class is not None:
         form = form_class(instance=line, period=period)
     else:
@@ -1003,17 +1009,21 @@ def measurement_line_history_edit_view(request, history_id: int):
     if request.method == "POST":
         form = MeasurementLineHistoryEditForm(request.POST, instance=history)
         if form.is_valid():
-            update_history_entry(
-                history=history,
-                quantity_added=form.cleaned_data["quantity_added"],
-                application_date=form.cleaned_data["application_date"],
-                application_reference=form.cleaned_data.get("application_reference", ""),
-                note=form.cleaned_data.get("note", ""),
-                uses_additional_materials=form.cleaned_data.get("uses_additional_materials", False),
-                created_by=request.user,
-            )
-            messages.success(request, "Lancamento historico atualizado.")
-            return redirect("billing:line_edit", line_id=line.id)
+            try:
+                update_history_entry(
+                    history=history,
+                    quantity_added=form.cleaned_data["quantity_added"],
+                    application_date=form.cleaned_data["application_date"],
+                    application_reference=form.cleaned_data.get("application_reference", ""),
+                    note=form.cleaned_data.get("note", ""),
+                    uses_additional_materials=form.cleaned_data.get("uses_additional_materials", False),
+                    created_by=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc)
+            else:
+                messages.success(request, "Lancamento historico atualizado.")
+                return redirect("billing:line_edit", line_id=line.id)
     else:
         form = MeasurementLineHistoryEditForm(instance=history)
 

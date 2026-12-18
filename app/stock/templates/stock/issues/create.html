@@ -1,0 +1,41 @@
+{% extends "billing/base.html" %}
+{% load static %}
+{% block title %}Registrar saída por aplicação{% endblock %}
+{% block content %}
+  <h1>Registrar saída por aplicação</h1>
+  <p>{{ location }}{% if history %} · Medição {{ history.line.period.number }}{% endif %}</p>
+  {% if existing_items %}
+    <section class="card">
+      <h2>Saídas disponíveis para este local e disciplina</h2>
+      <ul>
+        {% for item in existing_items %}
+          <li><a href="{{ measurement_url }}?history={{ history.pk }}&amp;item={{ item.pk }}">Vincular saída #{{ item.issue_id }} · {{ item.material }} ({{ item.available }} {{ item.unit.code }} livres)</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    {{ header.as_p }}
+    {{ formset.management_form }}
+    {{ formset.non_form_errors }}
+    <h2>Materiais solicitados</h2>
+    <div id="issue-items">
+      {% for form in formset %}
+        <fieldset class="card">{{ form.as_p }}</fieldset>
+      {% endfor %}
+    </div>
+    {% if not history %}
+      <template id="issue-item-template"><fieldset class="card">{{ formset.empty_form.as_p }}</fieldset></template>
+      <button type="button" id="issue-add-item">Adicionar material</button>
+    {% endif %}
+    <button type="submit" class="button primary">Salvar e conferir saída</button>
+  </form>
+  {% if history %}
+    <p><a href="{{ measurement_url }}">Voltar aos vínculos da medição</a></p>
+  {% else %}
+    <p><a href="{{ issues_url }}">Voltar às saídas</a></p>
+  {% endif %}
+  <script src="{% static 'stock/receiving_material_search.js' %}" defer></script>
+  {% if not history %}<script src="{% static 'stock/issue_items.js' %}" defer></script>{% endif %}
+{% endblock %}

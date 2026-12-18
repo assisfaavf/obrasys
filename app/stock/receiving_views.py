@@ -1,0 +1,208 @@
+from uuid import uuid4
+
+from django.contrib import messages
+from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import permission_required
+from django.core.exceptions import ValidationError
+from django.db.models import Count, Q
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_GET, require_http_methods
+
+from core.models import Project
+from stock.models import StockLocation, StockReceipt
+from stock.project_routes import stock_url
+from stock.receipt_conversion_history import historical_choices
+from stock.receiving import confirm_receipt, conversion_choices, create_receipt, destination_materials, suggest_material
+from stock.receiving_forms import (
+    InvoiceReceiptForm, ManualItemFormSet, ManualReceiptForm, ReceiptReviewDestinationForm, ReceiptReviewForm,
+    material_field,
+)
+
+
+@staff_member_required
+@permission_required("stock.add_stockmovement", raise_exception=True)
+@require_http_methods(["GET", "POST"])
+def receipts_view(request, project_id=None):
+    project = get_object_or_404(Project, pk=project_id) if project_id is not None else None
+    action = request.POST.get("action")
+    invoice = InvoiceReceiptForm(
+        request.POST if action == "invoice" else None,
+        request.FILES if action == "invoice" else None, prefix="invoice",
+    )
+    manual_data = request.POST if action == "manual" else None
+    manual = ManualReceiptForm(manual_data, prefix="manual", initial={"request_id": uuid4()})
+    if project:
+        for form in (invoice, manual):
+            form.fields["destination"].queryset = form.fields["destination"].queryset.filter(project=project)
+    manual_valid = manual.is_bound and manual.is_valid()
+    items = ManualItemFormSet(manual_data, prefix="materials", form_kwargs={
+        "destination": getattr(manual, "cleaned_data", {}).get("destination"),
+        "can_add_material": request.user.has_perm("stock.add_material"),
+    })
+    if action == "invoice" and invoice.is_valid():
+        data, lines = invoice.cleaned_data["xml"]
+        data.update(destination=invoice.cleaned_data["destination"], received_on=invoice.cleaned_data["received_on"])
+        receipt, created = create_receipt(data=data, lines=lines, user=request.user)
+        if not created:
+            messages.warning(request, "Esta chave ja foi importada. Confira o recebimento existente.")
+        return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+    if action == "manual" and items.is_valid() and manual_valid:
+        lines = [
+            dict(number=number, material=row["material"], new_material_unit=row["new_material_unit"],
+                 new_material_attributes=row["new_material_attributes"],
+                 description=row["material"].name if row["material"] else row["new_material_name"],
+                 original_unit=row["original_unit"], original_quantity=row["original_quantity"])
+            for number, row in enumerate((row for row in items.cleaned_data if row), 1)
+        ]
+        try:
+            receipt, created = create_receipt(data=manual.cleaned_data, lines=lines, user=request.user)
+        except ValidationError as exc:
+            manual.add_error(None, exc)
+        else:
+            if not created:
+                messages.warning(request, "Este formulario ja gerou um recebimento. Confira o registro existente.")
+            return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+    receipts = StockReceipt.objects.defer("original_xml").select_related("destination").annotate(
+        item_count=Count("items"), destination_count=Count("items__movement__location", distinct=True),
+    )
+    if project:
+        receipts = receipts.filter(destination__project=project)
+    return render(request, "stock/receiving/index.html", {
+        "invoice": invoice, "manual": manual, "items": items, "receipts": receipts[:20],
+        "project": project, "catalog_url": stock_url(project_id, "receipt_catalog", 0),
+    })
+
+
+def _suggested_ids(receipt, items, destination, materials):
+    eligible_ids = {material.pk for material in materials}
+    suggestions = {}
+    for item in items:
+        if receipt.access_key:
+            suggestion = suggest_material(receipt, item, destination=destination, materials=materials)
+            if suggestion:
+                suggestions[str(item.pk)] = suggestion.pk
+        elif item.material_id in eligible_ids:
+            suggestions[str(item.pk)] = item.material_id
+    return suggestions
+
+
+@staff_member_required
+@permission_required("stock.add_stockmovement", raise_exception=True)
+@require_GET
+def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=None):
+    locations = StockLocation.objects.filter(is_active=True)
+    receipts = StockReceipt.objects.defer("original_xml").filter(confirmed_at__isnull=True)
+    if project_id is not None:
+        locations = locations.filter(project_id=project_id)
+        receipts = receipts.filter(destination__project_id=project_id)
+    destination = get_object_or_404(locations, pk=destination_id)
+    materials = list(destination_materials(destination).select_related("unit").order_by("name", "pk"))
+    label = material_field().label_from_instance
+    suggestions = {}
+    conversions = {}
+    historical_conversions = {}
+    if receipt_id is not None:
+        receipt = get_object_or_404(receipts, pk=receipt_id)
+        items = list(receipt.items.all())
+        suggestions = _suggested_ids(receipt, items, destination, materials)
+        if receipt.access_key:
+            conversions = conversion_choices(materials)
+            historical_conversions = historical_choices(receipt, items, materials)
+    return JsonResponse({
+        "materials": [{"id": material.pk, "label": label(material)} for material in materials],
+        "suggestions": suggestions,
+        "conversions": conversions,
+        "historical_conversions": historical_conversions,
+    })
+
+
+@staff_member_required
+@permission_required("stock.add_stockmovement", raise_exception=True)
+@require_http_methods(["GET", "POST"])
+def receipt_review_view(request, receipt_id, project_id=None):
+    receipts = StockReceipt.objects.defer("original_xml").select_related("destination__project").annotate(
+        has_original_xml=~Q(original_xml__isnull=True),
+    )
+    if project_id is not None:
+        receipts = receipts.filter(destination__project_id=project_id)
+    receipt = get_object_or_404(receipts, pk=receipt_id)
+    items = list(receipt.items.select_related("material__unit", "movement__location", "learned_from__receipt")
+                 .defer("learned_from__receipt__original_xml"))
+    multiple_destinations = len({item.movement.location_id for item in items if item.movement_id}) > 1
+    forms = []
+    conversions = {}
+    historical_conversions = {}
+    destination_form = None
+    if not receipt.confirmed_at:
+        data = request.POST if request.method == "POST" else None
+        allow_split = bool(project_id is not None and receipt.access_key)
+        destination_form = ReceiptReviewDestinationForm(
+            data, initial={"destination": receipt.destination_id}, allow_split=allow_split,
+        )
+        if project_id is not None:
+            destination_form.fields["destination"].queryset = destination_form.fields["destination"].queryset.filter(project_id=project_id)
+        item_destinations = destination_form.fields["destination"].queryset if allow_split else None
+        destination = receipt.destination if receipt.destination.is_active else None
+        destination_valid = destination_form.is_bound and destination_form.is_valid()
+        split_destinations = destination_form.is_bound and destination_form.cleaned_data.get("split_destinations", False)
+        if destination_form.is_bound:
+            destination = destination_form.cleaned_data.get("destination")
+        suggestions = {}
+        if receipt.access_key:
+            eligible = destination_materials(destination)
+            conversions = conversion_choices(eligible)
+            historical_conversions = historical_choices(receipt, items, eligible)
+        if data is None and destination is not None:
+            materials = list(destination_materials(destination).only("id", "name", "brand"))
+            suggestions = _suggested_ids(receipt, items, destination, materials)
+        can_add_material = request.user.has_perm("stock.add_material")
+        for item in items:
+            forms.append(ReceiptReviewForm(data, item=item, destination=destination,
+                                           suggested_material_id=suggestions.get(str(item.pk)),
+                                           conversions=conversions,
+                                           historical_conversions=historical_conversions.get(str(item.pk)),
+                                           item_destinations=item_destinations, split_destinations=split_destinations,
+                                           can_add_material=can_add_material))
+        if request.method == "POST" and all([form.is_valid() for form in forms]) and destination_valid:
+            try:
+                confirm_receipt(
+                    receipt.pk, {form.item.pk: form.cleaned_data for form in forms}, request.user,
+                    destination_id=destination_form.cleaned_data["destination"].pk,
+                )
+            except ValidationError as exc:
+                messages.error(request, " ".join(exc.messages))
+            else:
+                messages.success(request, "Recebimento confirmado. Saldos atualizados.")
+                return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+    elif request.method == "POST":
+        messages.info(request, "Recebimento ja confirmado.")
+        return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+    if forms:
+        choices = list(forms[0].fields["material"].choices)
+        for form in forms:
+            form.fields["material"].choices = choices
+    return render(request, "stock/receiving/review.html", {
+        "receipt": receipt, "items": items, "forms": forms, "destination_form": destination_form,
+        "multiple_destinations": multiple_destinations,
+        "conversions": conversions,
+        "historical_conversions": historical_conversions,
+        "project_id": project_id,
+        "receipts_url": stock_url(project_id, "receipts"),
+        "xml_url": stock_url(project_id, "receipt_xml", receipt.pk),
+        "catalog_url": stock_url(project_id, "receipt_review_catalog", receipt.pk, 0),
+    })
+
+
+@staff_member_required
+@permission_required("stock.add_stockmovement", raise_exception=True)
+@require_GET
+def receipt_xml_view(request, receipt_id, project_id=None):
+    receipts = StockReceipt.objects.filter(access_key__isnull=False, original_xml__isnull=False)
+    if project_id is not None:
+        receipts = receipts.filter(destination__project_id=project_id)
+    receipt = get_object_or_404(receipts, pk=receipt_id)
+    response = HttpResponse(bytes(receipt.original_xml), content_type="application/xml")
+    response["Content-Disposition"] = f'attachment; filename="nfe-{receipt.access_key}.xml"'
+    response["Cache-Control"] = "private, no-store"
+    return response

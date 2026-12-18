@@ -13,6 +13,8 @@ from stock.models import (
     InitialStockImportItem,
     Material,
     MaterialAlias,
+    MaterialSupplierReference,
+    MaterialUnitConversion,
     StockBalance,
     StockImport,
     StockImportItem,
@@ -34,8 +36,9 @@ from stock.transfer_import import (
 
 @admin.register(Material)
 class MaterialAdmin(admin.ModelAdmin):
-    list_display = ("code", "name", "category", "subcategory", "item_type", "brand", "unit", "is_active", "updated_at")
-    list_filter = ("is_active", "unit", "category", "subcategory", "item_type")
+    list_display = ("code", "name", "project", "category", "subcategory", "item_type", "brand", "unit", "is_active", "updated_at")
+    list_filter = ("is_active", "project", "unit", "category", "subcategory", "item_type")
+    list_select_related = ("project", "unit")
     search_fields = ("code", "name", "brand", "category", "subcategory", "item_type", "description")
     ordering = ("code",)
 
@@ -49,10 +52,34 @@ class MaterialAliasAdmin(admin.ModelAdmin):
     readonly_fields = ("normalized_alias", "created_at")
 
 
+@admin.register(MaterialUnitConversion)
+class MaterialUnitConversionAdmin(admin.ModelAdmin):
+    list_display = ("material", "source_unit", "target_unit", "factor", "is_active")
+    list_filter = ("is_active", "material__project", "target_unit")
+    list_select_related = ("material", "target_unit")
+    search_fields = ("material__code", "material__name", "source_unit")
+    autocomplete_fields = ("material",)
+
+
+@admin.register(MaterialSupplierReference)
+class MaterialSupplierReferenceAdmin(admin.ModelAdmin):
+    list_display = ("supplier_document", "supplier_code", "material", "reference_document", "item_number")
+    list_filter = ("material__project",)
+    list_select_related = ("material",)
+    search_fields = ("supplier_document", "supplier_code", "material__name", "access_key", "quotation_number")
+    autocomplete_fields = ("material",)
+
+    @admin.display(description="Documento de referência")
+    def reference_document(self, reference):
+        if reference.quotation_number:
+            return f"Orçamento {reference.quotation_number}"
+        return f"NF-e {reference.access_key}"
+
+
 @admin.register(StockLocation)
 class StockLocationAdmin(admin.ModelAdmin):
-    list_display = ("code", "name", "location_type", "project", "is_active", "updated_at")
-    list_filter = ("location_type", "project", "is_active")
+    list_display = ("code", "name", "location_type", "project", "application_issues_enabled", "is_active", "updated_at")
+    list_filter = ("location_type", "project", "is_active", "application_issues_enabled")
     search_fields = ("code", "name", "project__name")
     ordering = ("location_type", "code")
 

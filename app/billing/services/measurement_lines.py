@@ -103,7 +103,7 @@ def _sync_line_quantity_from_history(
         use_additional_materials=additional_qty > 0,
         additional_materials_base_qty=additional_qty,
     )
-    line.save()
+    line.save(stock_user=created_by)
     sync_generated_additional_lines(parent_line=line, created_by=created_by)
     line.refresh_from_db()
     return line
@@ -197,6 +197,8 @@ def update_history_entry(
     uses_additional_materials: bool = False,
     created_by=None,
 ) -> MeasurementLineHistory:
+    MeasurementPeriod.objects.select_for_update().get(pk=history.line.period_id)
+    history = MeasurementLineHistory.objects.select_related("line").get(pk=history.pk)
     if history.is_generated_additional_entry:
         raise ValidationError("Historicos gerados automaticamente nao podem ser editados manualmente.")
 
@@ -244,6 +246,7 @@ def _save_generated_line(
     location,
     generated_line: MeasurementLine | None,
     generated_qty: Decimal,
+    created_by=None,
 ) -> MeasurementLine:
     generated_line = generated_line or MeasurementLine(
         period=period,
@@ -269,7 +272,7 @@ def _save_generated_line(
     _, excess_qty, _ = split_contracted_and_excess(generated_line)
     generated_line.excess_qty = excess_qty
     generated_line.excess_justification = GENERATED_EXCESS_JUSTIFICATION if excess_qty > 0 else ""
-    generated_line.save()
+    generated_line.save(stock_user=created_by)
     return generated_line
 
 
@@ -315,6 +318,7 @@ def rebuild_generated_additional_lines(
     period: MeasurementPeriod,
     created_by=None,
 ) -> None:
+    MeasurementPeriod.objects.select_for_update().get(pk=period.pk)
     existing_generated_lines = list(
         MeasurementLine.objects.select_for_update()
         .filter(
@@ -386,6 +390,7 @@ def rebuild_generated_additional_lines(
             location=contributions[0]["location"],
             generated_line=generated_line,
             generated_qty=total_qty,
+            created_by=created_by,
         )
 
         for entry in contributions:
@@ -435,6 +440,7 @@ def add_or_merge_contracted_line(
     use_additional_materials: bool = False,
     created_by=None,
 ) -> tuple[MeasurementLine, bool]:
+    MeasurementPeriod.objects.select_for_update().get(pk=period.pk)
     if qty_period is None or qty_period <= 0:
         raise ValidationError("quantity_added deve ser > 0.")
 
@@ -467,7 +473,7 @@ def add_or_merge_contracted_line(
             use_additional_materials=use_additional_materials,
             additional_materials_base_qty=qty_period if use_additional_materials else Decimal("0"),
         )
-        line.save()
+        line.save(stock_user=created_by)
         _create_history(
             line=line,
             quantity_added=qty_period,
@@ -502,7 +508,7 @@ def add_or_merge_contracted_line(
         use_additional_materials=new_base_qty > 0,
         additional_materials_base_qty=new_base_qty,
     )
-    existing_line.save()
+    existing_line.save(stock_user=created_by)
     _create_history(
         line=existing_line,
         quantity_added=qty_period,
@@ -542,7 +548,7 @@ def update_contracted_line(
     line.item = item
     line.location = location
     line.excess_justification = (excess_justification or "").strip()
-    line.save(update_fields=["item", "location", "excess_justification"])
+    line.save(update_fields=["item", "location", "excess_justification"], sync_stock=False)
     _reconcile_manual_histories_with_total(
         line=line,
         desired_qty=qty_period,

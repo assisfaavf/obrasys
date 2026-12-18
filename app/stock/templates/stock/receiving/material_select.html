@@ -1,0 +1,8 @@
+<div data-material-picker>
+  <input type="search" data-material-query hidden autocomplete="off"
+         placeholder="Buscar por c&oacute;digo ou descri&ccedil;&atilde;o"
+         aria-label="Buscar material por c&oacute;digo ou descri&ccedil;&atilde;o"
+         aria-controls="{{ widget.attrs.id }}">
+  {% include "django/forms/widgets/select.html" %}
+  <small class="muted" data-material-results role="status"></small>
+</div>

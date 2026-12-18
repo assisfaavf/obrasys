@@ -35,6 +35,8 @@ def get_stock_by_location_report(filters: dict) -> dict:
             "location__name",
         )
     )
+    if filters.get("project_id"):
+        balances = balances.filter(location__project_id=filters["project_id"])
     if location_id:
         balances = balances.filter(location_id=location_id)
     if not show_zero:
@@ -125,8 +127,12 @@ def get_stock_movements_report(filters: dict) -> dict:
         "material__unit",
         "location",
         "target_location",
+        "target_material",
         "created_by",
     ).order_by("-occurred_at", "-id")
+    if filters.get("project_id"):
+        project = filters["project_id"]
+        movements = movements.filter(Q(location__project_id=project) | Q(target_location__project_id=project))
 
     if filters.get("material"):
         movements = movements.filter(material_id=filters["material"])
@@ -167,6 +173,8 @@ def _filtered_materials(filters: dict):
     materials = Material.objects.select_related("unit").filter(is_active=True)
     if filters.get("material"):
         materials = materials.filter(id=filters["material"])
+    if filters.get("material_name"):
+        materials = materials.filter(name__icontains=filters["material_name"])
     if filters.get("category"):
         materials = materials.filter(category__iexact=filters["category"])
     if filters.get("subcategory"):

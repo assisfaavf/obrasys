@@ -1,0 +1,13 @@
+{{ material_form.non_field_errors }}
+{{ material_form.material.as_field_group }}
+{% if material_form.can_add_material %}
+  <details data-new-material{% if material_form.new_material_name.value or material_form.new_material_unit.value or material_form.errors %} open{% endif %}>
+    <summary>Cadastrar novo material no destino</summary>
+    <p>Use esta op&ccedil;&atilde;o quando o material n&atilde;o existir no destino. O cadastro ser&aacute; feito na confirma&ccedil;&atilde;o.</p>
+    {{ material_form.new_material_name.as_field_group }}
+    {{ material_form.new_material_unit.as_field_group }}
+    {{ material_form.new_material_item_type.as_field_group }}
+    {{ material_form.new_material_category.as_field_group }}
+    {{ material_form.new_material_brand.as_field_group }}
+  </details>
+{% endif %}

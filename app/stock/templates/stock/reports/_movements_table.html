@@ -1,3 +1,4 @@
+{% load stock_format %}
 {% if rows %}
   <table>
     <thead>
@@ -23,12 +24,13 @@
           <td>
             {% if row.target_location %}
               <a href="{{ row.target_location_admin_url }}">{{ row.target_location.name }}</a>
+              {% if row.movement.target_material_id %}<small>{{ row.movement.target_material }}</small>{% endif %}
             {% else %}
               -
             {% endif %}
           </td>
-          <td>{{ row.quantity }} {{ row.unit }}</td>
-          <td>{{ row.balance_after }}</td>
+          <td>{{ row.quantity|quantity_for_unit:row.unit }} {{ row.unit }}</td>
+          <td>{{ row.balance_after|quantity_for_unit:row.unit }}</td>
           <td>{% if row.created_by %}{{ row.created_by }}{% else %}-{% endif %}</td>
           <td>{{ row.note|default:"-" }}</td>
         </tr>

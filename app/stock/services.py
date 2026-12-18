@@ -55,6 +55,8 @@ def register_stock_movement(
     movement_type: str,
     quantity: Decimal,
     target_location: StockLocation | None = None,
+    target_material: Material | None = None,
+    project_operation_id=None,
     note: str = "",
     created_by=None,
     measurement=None,
@@ -68,6 +70,8 @@ def register_stock_movement(
             raise ValidationError("Transferencia exige local de destino.")
         if target_location.id == location.id:
             raise ValidationError("Local de origem e destino devem ser diferentes.")
+        if target_material is not None and target_material.unit_id != material.unit_id:
+            raise ValidationError("O material do destino deve usar a mesma unidade de estoque.")
 
     balance, _ = (
         StockBalance.objects.select_for_update()
@@ -87,7 +91,7 @@ def register_stock_movement(
     if movement_type == StockMovementType.TRANSFER:
         target_balance, _ = (
             StockBalance.objects.select_for_update()
-            .get_or_create(material=material, location=target_location, defaults={"quantity": Decimal("0")})
+            .get_or_create(material=target_material or material, location=target_location, defaults={"quantity": Decimal("0")})
         )
         target_balance.quantity = _q_qty(target_balance.quantity + quantity)
         target_balance.save(update_fields=["quantity", "updated_at"])
@@ -96,6 +100,8 @@ def register_stock_movement(
         material=material,
         location=location,
         target_location=target_location,
+        target_material=target_material,
+        project_operation_id=project_operation_id,
         movement_type=movement_type,
         quantity=quantity,
         balance_after=new_quantity,

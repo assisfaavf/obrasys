@@ -10,6 +10,8 @@ Este documento registra as features implementadas no sistema e deve ser atualiza
 
 ## Estoque Core
 
+- **Obra → Estoque da obra** reúne recebimentos, saídas, movimentações avulsas, regras da integração e o **Relatório de Estoque** da obra. O relatório geral continua disponível.
+- Movimentações avulsas incluem entradas, saídas, ajustes e transferências. Transferências entre catálogos separados usam o cadastro equivalente na mesma unidade de estoque e atualizam os dois almoxarifados em uma transação.
 - Cadastro de materiais com codigo, nome, marca e unidade padrao.
 - Cadastro de locais de estoque central e de estoque por obra.
 - Controle de saldo por material e local.
@@ -23,6 +25,21 @@ Este documento registra as features implementadas no sistema e deve ser atualiza
 - Transferencia rapida de um unico material a partir da tela de saldos.
 
 ## Estoque em Medicoes
+
+- A partir da ativação do almoxarifado na obra, lançar ou alterar um item de medição aplica automaticamente a diferença ao estoque. Por padrão, um vínculo único de material e unidade representa consumo. É possível configurar por item da EAP consumo, entrada ou item sem movimentação, com fator de unidade quando houver.
+- A integração mantém a quantidade anterior das medições existentes como base de corte. Ela movimenta as alterações posteriores e deixa pendentes os vínculos ambíguos, unidades sem regra e casos de saldo insuficiente. As pendências aparecem no estoque da obra, onde podem ser conciliadas e reprocessadas.
+- Quando uma saída física existente é vinculada à medição, a integração concilia a parcela já movimentada. O cancelamento ou a exclusão estorna a parcela automática, preservando as saídas avulsas.
+
+### Saídas físicas por aplicação
+
+- Em **Estoque → Saídas por aplicação**, use um almoxarifado de obra com a opção **Saídas por aplicação habilitadas**. Registre apartamento ou área comum, disciplina, data, responsável e materiais. O ambiente usa os ambientes cadastrados da obra.
+- O rascunho não altera saldo. Na conferência, informe a quantidade entregue. Uma saída parcial conserva a diferença pendente. Cada item confirmado gera um único débito. Uma entrega complementar pode ser registrada como uma nova aplicação.
+- Em **Medição → Saídas de estoque**, selecione o histórico da linha e vincule um item de uma saída confirmada. Para partir da medição, prepare uma saída pelo mesmo fluxo do almoxarifado. O sistema mostra saídas disponíveis para o local e a disciplina antes do novo registro.
+- A quantidade física disponível e a quantidade de cada histórico limitam os vínculos. Unidades diferentes exigem quantidade medida e justificativa. Reabrir a medição mantém o vínculo para revisão. Desvincular ou cancelar libera a quantidade para outra aplicação, sem estornar o movimento.
+- A devolução é registrada na saída e repõe apenas a quantidade devolvida. Se parte da saída estiver vinculada, primeiro reconcilie o vínculo correspondente.
+- A ativação é por almoxarifado e vem desabilitada. A integração antiga permanece disponível fora do piloto. Uma baixa legada única, ativa e sem estorno pode ser vinculada à aplicação sem gerar outro débito. Casos com múltiplas baixas, estorno ou consumo parcial exigem conciliação.
+
+### Fluxo legado
 
 - Fora do fluxo principal da branch MVP.
 - A baixa automatica por medicao fica preservada apenas na branch `archive/estoque-features-avancadas`.
@@ -57,6 +74,30 @@ Este documento registra as features implementadas no sistema e deve ser atualiza
 - Suporte a linhas ignoradas para cabecalhos duplicados, observacoes ou totais.
 
 ## Importacao de Pedidos para Estoque
+
+### Recebimento de materiais
+
+- Acesse **Estoque > Receber materiais** com um usuario da equipe que tenha permissao para adicionar movimentacoes de estoque.
+- Em **Importar XML da NF-e**, selecione o destino, a data do recebimento e envie o XML completo com protocolo de autorizacao de producao. O importador processa um documento por vez, ate 2 MB e 200 itens. A leitura e local e nao consulta a SEFAZ nem verifica assinatura digital ou cancelamentos posteriores.
+- Em **Registrar entrada sem nota**, informe a origem, o motivo e os materiais recebidos. Para material que saiu de outro local controlado pelo Obrasys, use uma transferencia. Cada formulario aceita ate 50 itens.
+- Na conferencia, revise o destino e vincule cada linha ao material de estoque. A sugestao reaproveita o codigo do fornecedor associado em recebimentos anteriores, aliases e descricoes sem ambiguidade.
+- A carga `import_receiving_references` permite simular e gravar um catálogo conferido, vínculos de documento e código do fornecedor por obra e equivalências de unidade 1:1. Cada vínculo guarda a NF-e ou o orçamento aprovado e o item de referência. Divergências com outro vínculo do mesmo fornecedor e código ficam em conferência. A carga não cria recebimentos nem movimenta saldos.
+- Na conferência da NF-e pela obra, marque **Distribuir entre almoxarifados** para escolher um destino por item. Os itens sem indicação específica entram no almoxarifado padrão. O comprovante da mesma nota mostra o destino de cada item distribuído.
+- Equivalentes com descricoes em outra ordem, variacoes de espacos ou marca conhecida podem vir pre-selecionados. Quando houver ambiguidade, use a busca por codigo ou descricao para escolher o material. A busca tambem esta disponivel na entrada sem nota.
+- Em ambos os fluxos, a busca e a conferencia aceitam somente materiais do catalogo do destino. Locais da mesma obra usam o mesmo catalogo; o estoque central usa os materiais sem obra vinculada. Os cadastros `PAL-MAT-*` existentes sao vinculados ao Condominio Palatium pela migracao, sem alterar saldos. O campo **Projeto** do cadastro de materiais permite organizar os demais catalogos.
+- Se o material nao estiver na lista, abra **Cadastrar novo material no destino** no item, informe a descricao e selecione a unidade de estoque. Na entrada sem nota, informe tambem a unidade e a quantidade recebidas. Essa opcao exige permissao para adicionar materiais e so cria o cadastro e a movimentacao ao confirmar a conferencia.
+- Para converter unidades, informe a quantidade final conferida ou o fator multiplicador. Exemplo: 2 barras de 6 m com fator 6 geram 12 m. Para uma nota em kg com barras contadas, informe a contagem daquela entrega na unidade do material (varas ou metros). Conversoes, divergencias e arredondamento exigem justificativa.
+- Regras fixas de NF-e podem ser cadastradas no Django Admin em **Conversões de unidade no recebimento**. Cada regra tem material, unidade de origem, unidade atual do estoque, fator e justificativa. A conferência mostra a regra do material selecionado e a usa quando os campos de quantidade e fator ficam vazios. Uma quantidade ou um fator manual tem prioridade e exige a justificativa do ajuste. A confirmação registra o fator aplicado. Uma regra alterada durante a conferência deve ser revista.
+- O comando `python manage.py seed_receipt_unit_conversions --project-id ID` mostra uma prévia das equivalências 1:1 aprendidas das NF-e confirmadas na obra. Acrescente `--apply` para gravar as regras, sem alterar os saldos ou substituir regras existentes. Históricos com quantidade divergente e conversões de peso para varas ficam fora da carga.
+- A conferência também sugere conversões pelo histórico, cruzando o documento do fornecedor, o código comercial, o material da obra e as unidades de origem e de estoque. Ela reaproveita fatores explícitos coerentes, equivalências 1:1 conhecidas ou o mesmo fator observado em pelo menos duas NF-e com quantidades comerciais diferentes. Uma regra cadastrada ativa tem prioridade. A confirmação registra a NF-e e o item usados como evidência da sugestão.
+- A identificação de materiais também busca descrições e unidades equivalentes de NF-e confirmadas no mesmo catálogo, mesmo quando o fornecedor ou o código comercial mudou. O comando `python manage.py import_material_eap_references de-para.csv --project-id ID` mostra os vínculos da aba **DE_PARA_EAP** com um material técnico único no catálogo da obra. Use um CSV UTF-8 com os cabeçalhos originais. Acrescente `--apply` para gravar os vínculos. Divergências entre os candidatos seguem para conferência e a carga não cria movimentações.
+- Quando houver registros divergentes ou conversão entre peso e outra unidade, o histórico ajuda a contextualizar e a quantidade desta entrega continua em conferência. Recebimentos feitos com fatores sugeridos pelo próprio sistema ficam fora das evidências de novos fatores.
+- No cadastro de um novo material pelo recebimento, é possível informar o tipo, a categoria e a marca. A classificação fica no catálogo da obra e aparece na busca de materiais e no recebimento confirmado.
+- A confirmacao atualiza todos os saldos em uma transacao. O sistema guarda a unidade e quantidade originais, o material e a quantidade confirmados, o usuario e a movimentacao. O XML original fica disponivel para download quando esta anexado; o historico registrado a partir de planilha informa quando o XML nao esta disponivel.
+- A chave de acesso bloqueia nova importacao da mesma nota em qualquer local, inclusive enquanto a primeira esta pendente. O reenvio de um formulario sem nota ou da confirmacao tambem nao duplica a movimentacao. A primeira versao confirma a nota inteira em um unico destino.
+- Depois de atualizar o codigo, reconstrua a imagem Docker para instalar `defusedxml` e aplique as migracoes antes de usar a tela.
+
+### Entrada por planilha
 
 - Importacao de pedidos de compra por CSV e XLSX pelo Django Admin.
 - Conferencia dos itens antes da confirmacao da entrada em estoque.

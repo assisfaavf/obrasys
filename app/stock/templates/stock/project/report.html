@@ -1,0 +1,10 @@
+{% extends "billing/base.html" %}
+{% block title %}Relatório de Estoque · {{ project }}{% endblock %}
+{% block content %}
+  <h1>Relatório de Estoque</h1>
+  <p>{{ project }} · <a href="{% url 'stock:project_stock' project.pk %}">Voltar ao estoque da obra</a> ·
+    <a href="{% url 'stock:reports_home' %}">Relatório geral</a></p>
+  {% include "stock/project/_warehouse_balances.html" with rows=balances only %}
+  <h2>Movimentações da obra</h2>
+  {% include "stock/reports/_movements_table.html" with rows=movements %}
+{% endblock %}
