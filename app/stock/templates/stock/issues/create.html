@@ -1,8 +1,8 @@
 {% extends "billing/base.html" %}
 {% load static %}
-{% block title %}Registrar saída por aplicação{% endblock %}
+{% block title %}{% if withdrawal %}Registrar retirada{% else %}Registrar saída por aplicação{% endif %}{% endblock %}
 {% block content %}
-  <h1>Registrar saída por aplicação</h1>
+  <h1>{% if withdrawal %}Registrar retirada{% else %}Registrar saída por aplicação{% endif %}</h1>
   <p>{{ location }}{% if history %} · Medição {{ history.line.period.number }}{% endif %}</p>
   {% if existing_items %}
     <section class="card">
@@ -29,7 +29,7 @@
       <template id="issue-item-template"><fieldset class="card">{{ formset.empty_form.as_p }}</fieldset></template>
       <button type="button" id="issue-add-item">Adicionar material</button>
     {% endif %}
-    <button type="submit" class="button primary">Salvar e conferir saída</button>
+    <button type="submit" class="button primary">{% if withdrawal %}Salvar e conferir retirada{% else %}Salvar e conferir saída{% endif %}</button>
   </form>
   {% if history %}
     <p><a href="{{ measurement_url }}">Voltar aos vínculos da medição</a></p>

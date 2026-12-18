@@ -1,31 +1,33 @@
 {% extends "billing/base.html" %}
-{% block title %}Saída #{{ issue.pk }}{% endblock %}
+{% load stock_format %}
+{% block title %}{% if issue.is_withdrawal %}Retirada{% else %}Saída{% endif %} #{{ issue.pk }}{% endblock %}
 {% block content %}
-  <h1>Saída #{{ issue.pk }}</h1>
-  <p>{{ issue.location }} · {{ issue.project_location }} · {{ issue.discipline }}{% if issue.environment %} · {{ issue.environment }}{% endif %}</p>
+  <h1>{% if issue.is_withdrawal %}Retirada{% else %}Saída{% endif %} #{{ issue.pk }}</h1>
+  <p>{{ issue.location }}{% if issue.project_location %} · {{ issue.project_location }}{% endif %}{% if issue.discipline %} · {{ issue.discipline }}{% endif %}{% if issue.environment %} · {{ issue.environment }}{% endif %}</p>
   <p>{{ issue.application_date|date:"d/m/Y" }} · {{ issue.responsible }}{% if issue.reference %} · {{ issue.reference }}{% endif %}</p>
   <p class="actions">
-    <a href="{{ issues_url }}">Voltar às saídas</a>
+    <a href="{{ issues_url }}">{% if issue.is_withdrawal %}Voltar às retiradas{% else %}Voltar às saídas{% endif %}</a>
     {% if issue.source_history %}
       <a href="{{ measurement_url }}">Vínculos da medição</a>
     {% endif %}
   </p>
   {% if issue.confirmed_at %}
-    <h2>Saída confirmada</h2>
+    <h2>{% if issue.is_withdrawal %}Retirada confirmada{% else %}Saída confirmada{% endif %}</h2>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Material</th><th>Entregue</th><th>Pendente</th><th>Vinculado</th><th>Devolvido</th><th>Devolução</th></tr></thead>
+        <thead><tr><th>Material</th><th>Entregue</th>{% if issue.is_withdrawal %}<th>A conferir em campo</th>{% else %}<th>Pendente</th>{% endif %}<th>Vinculado</th><th>Devolvido</th><th>Ações</th></tr></thead>
         <tbody>
           {% for row in rows %}
             <tr>
               <td>{{ row.item.material }} ({{ row.item.unit.code }})</td>
-              <td>{{ row.item.quantity }}</td><td>{{ row.item.pending_quantity }}</td>
-              <td>{{ row.allocated }}</td><td>{{ row.returned }}</td>
+              <td>{{ row.item.quantity|quantity_for_unit:row.item.unit.code }}</td>
+              <td>{% if issue.is_withdrawal %}{{ row.available|quantity_for_unit:row.item.unit.code }}{% else %}{{ row.item.pending_quantity|quantity_for_unit:row.item.unit.code }}{% endif %}</td>
+              <td>{{ row.allocated|quantity_for_unit:row.item.unit.code }}</td><td>{{ row.returned|quantity_for_unit:row.item.unit.code }}</td>
               <td>
                 {% if row.return_form %}
                   <details>
                     <summary>Registrar devolução</summary>
-                    <p>Disponível para devolução: {{ row.available }} {{ row.item.unit.code }}</p>
+                    <p>Disponível para devolução: {{ row.available|quantity_for_unit:row.item.unit.code }} {{ row.item.unit.code }}</p>
                     <form method="post">
                       {% csrf_token %}
                       <input type="hidden" name="item" value="{{ row.item.pk }}">
@@ -33,20 +35,41 @@
                       <button name="action" value="return">Confirmar devolução</button>
                     </form>
                   </details>
-                {% else %}—{% endif %}
+                {% endif %}
+                {% if row.application_form %}
+                  <details{% if row.application_form.errors %} open{% endif %}>
+                    <summary>Conferir aplicação e lançar na medição</summary>
+                    <form method="post">
+                      {% csrf_token %}
+                      <input type="hidden" name="item" value="{{ row.item.pk }}">
+                      {{ row.application_form.as_p }}
+                      <button name="action" value="measure">Confirmar aplicação</button>
+                    </form>
+                  </details>
+                {% endif %}
               </td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+    {% if applications %}
+      <h2>Aplicações conferidas</h2>
+      <ul>
+        {% for allocation, link in applications %}
+          <li>{{ allocation.history.application_date|date:"d/m/Y" }} · {{ allocation.history.line.location|default:"Sem local" }} ·
+            {{ allocation.item.material.name }} · {{ allocation.quantity|quantity_for_unit:allocation.item.unit.code }} {{ allocation.item.unit.code }} ·
+            <a href="{{ link }}">Medição {{ allocation.history.line.period.number }}</a></li>
+        {% endfor %}
+      </ul>
+    {% endif %}
   {% else %}
     <h2>Conferir quantidades</h2>
     <p>Informe o que foi entregue em cada item. A diferença fica registrada como pendente.</p>
     <form method="post">
       {% csrf_token %}
       {{ form.as_p }}
-      <button class="button primary" name="action" value="confirm">Confirmar saída{% if issue.source_history %} e vincular à medição{% endif %}</button>
+      <button class="button primary" name="action" value="confirm">{% if issue.is_withdrawal %}Confirmar retirada{% else %}Confirmar saída{% endif %}{% if issue.source_history %} e vincular à medição{% endif %}</button>
     </form>
   {% endif %}
 {% endblock %}

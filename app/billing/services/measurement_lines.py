@@ -41,12 +41,12 @@ def _create_history(
     is_generated_additional_entry: bool = False,
     additional_materials_quantity: Decimal | None = None,
     created_by=None,
-) -> None:
+) -> MeasurementLineHistory | None:
     quantity_added = _q_qty(quantity_added)
     if quantity_added <= 0:
         return
 
-    MeasurementLineHistory.objects.create(
+    return MeasurementLineHistory.objects.create(
         line=line,
         quantity_added=quantity_added,
         application_date=application_date,
@@ -439,6 +439,7 @@ def add_or_merge_contracted_line(
     excess_justification: str = "",
     use_additional_materials: bool = False,
     created_by=None,
+    on_history_created=None,
 ) -> tuple[MeasurementLine, bool]:
     MeasurementPeriod.objects.select_for_update().get(pk=period.pk)
     if qty_period is None or qty_period <= 0:
@@ -473,8 +474,8 @@ def add_or_merge_contracted_line(
             use_additional_materials=use_additional_materials,
             additional_materials_base_qty=qty_period if use_additional_materials else Decimal("0"),
         )
-        line.save(stock_user=created_by)
-        _create_history(
+        line.save(stock_user=created_by, sync_stock=on_history_created is None)
+        history = _create_history(
             line=line,
             quantity_added=qty_period,
             application_date=application_date,
@@ -483,6 +484,8 @@ def add_or_merge_contracted_line(
             additional_materials_quantity=qty_period if use_additional_materials else Decimal("0"),
             created_by=created_by,
         )
+        if on_history_created:
+            on_history_created(history, None)
         sync_generated_additional_lines(
             parent_line=line,
             application_date=application_date,
@@ -492,7 +495,8 @@ def add_or_merge_contracted_line(
         line.refresh_from_db()
         return line, False
 
-    existing_line.qty_period = _q_qty((existing_line.qty_period or Decimal("0")) + qty_period)
+    previous_quantity = existing_line.qty_period or Decimal("0")
+    existing_line.qty_period = _q_qty(previous_quantity + qty_period)
     existing_line.note = _merge_text(existing_line.note, note)
     existing_line.excess_justification = _merge_text(
         existing_line.excess_justification,
@@ -508,8 +512,8 @@ def add_or_merge_contracted_line(
         use_additional_materials=new_base_qty > 0,
         additional_materials_base_qty=new_base_qty,
     )
-    existing_line.save(stock_user=created_by)
-    _create_history(
+    existing_line.save(stock_user=created_by, sync_stock=on_history_created is None)
+    history = _create_history(
         line=existing_line,
         quantity_added=qty_period,
         application_date=application_date,
@@ -518,6 +522,8 @@ def add_or_merge_contracted_line(
         additional_materials_quantity=qty_period if use_additional_materials else Decimal("0"),
         created_by=created_by,
     )
+    if on_history_created:
+        on_history_created(history, previous_quantity)
     sync_generated_additional_lines(
         parent_line=existing_line,
         application_date=application_date,

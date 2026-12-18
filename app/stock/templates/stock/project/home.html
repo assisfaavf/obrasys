@@ -10,6 +10,7 @@
     {% if can_move %}
       <a href="{% url 'stock:project_receipts' project.pk %}">Recebimentos e NF-e</a>
       <a href="{% url 'stock:project_issues' project.pk %}">Saídas por aplicação</a>
+      <a href="{% url 'stock:project_issues' project.pk %}?retirada=1">Retiradas de material</a>
       <a href="#movimentacao-avulsa">Movimentação avulsa</a>
     {% endif %}
   </nav>

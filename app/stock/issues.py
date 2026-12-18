@@ -17,10 +17,9 @@ from stock.models import (
 from stock.services import register_stock_movement
 
 
-def issue_locations():
-    return StockLocation.objects.filter(
-        is_active=True, location_type=StockLocationType.PROJECT, application_issues_enabled=True,
-    )
+def issue_locations(*, withdrawal=False):
+    locations = StockLocation.objects.filter(is_active=True, location_type=StockLocationType.PROJECT)
+    return locations if withdrawal else locations.filter(application_issues_enabled=True)
 
 
 def draft_history(history_id):
@@ -46,9 +45,9 @@ def _validate_history_scope(issue, history):
     line = history.line
     if issue.location.project_id != line.period.project_id:
         raise ValidationError("A saída e a medição devem pertencer à mesma obra.")
-    if line.location_id and line.location_id != issue.project_location_id:
+    if issue.project_location_id and line.location_id and line.location_id != issue.project_location_id:
         raise ValidationError("O local de aplicação da saída é diferente do registrado na medição.")
-    if line.item_id and line.item.discipline_id and line.item.discipline_id != issue.discipline_id:
+    if issue.discipline_id and line.item_id and line.item.discipline_id and line.item.discipline_id != issue.discipline_id:
         raise ValidationError("A disciplina da saída é diferente da disciplina do item da medição.")
 
 
@@ -67,17 +66,21 @@ def _check_quantity(value, label):
 
 
 @transaction.atomic
-def create_issue(*, request_id, location, header, lines, user, history_id=None):
+def create_issue(*, request_id, location, header, lines, user, history_id=None, withdrawal=False):
+    if withdrawal and history_id:
+        raise ValidationError("Registre a retirada antes de informar a aplicação.")
     history = draft_history(history_id) if history_id else None
-    locked_location = issue_locations().select_for_update().filter(pk=location.pk).first()
+    locked_location = issue_locations(withdrawal=withdrawal).select_for_update().filter(pk=location.pk).first()
     if not locked_location:
-        raise ValidationError("Este almoxarifado não está habilitado para saídas por aplicação.")
+        raise ValidationError("Almoxarifado indisponível para esta saída.")
     issue, created = StockIssue.objects.get_or_create(
         request_id=request_id, defaults={
-            **header, "location": locked_location, "created_by": user, "source_history": history,
+            **header, "location": locked_location, "created_by": user, "source_history": history, "is_withdrawal": withdrawal,
         },
     )
-    if issue.created_by_id != user.pk or issue.location_id != locked_location.pk or issue.source_history_id != history_id:
+    if (issue.created_by_id, issue.location_id, issue.source_history_id, issue.is_withdrawal) != (
+        user.pk, locked_location.pk, history_id, withdrawal,
+    ):
         raise ValidationError("Identificador de saída já utilizado.")
     if not created:
         return issue
@@ -108,13 +111,16 @@ def issue_item_totals(item):
     return returned, allocated, (item.quantity or Decimal("0")) - returned - allocated
 
 
-def _allocate(item, history, quantity, measured_quantity, reason, user):
+def _allocate(item, history, quantity, measured_quantity, reason, user, *, request_id=None, previous_quantity=None):
     if not item.movement_id:
         raise ValidationError("Confirme a saída antes de vinculá-la à medição.")
     _validate_history_scope(item.issue, history)
     line = history.line
-    if line.item_id and MeasurementStockRule.objects.filter(item=line.item, action=MeasurementStockAction.RECEIVE).exists():
+    rule = MeasurementStockRule.objects.filter(item_id=line.item_id).first() if line.item_id else None
+    if rule and rule.action == MeasurementStockAction.RECEIVE:
         raise ValidationError("O item da medição tem regra de entrada e não pode receber vínculo de saída.")
+    if item.issue.is_withdrawal and rule and rule.action == MeasurementStockAction.CONSUME and rule.material_id != item.material_id:
+        raise ValidationError("O material da retirada difere do material definido na regra de estoque da medição.")
     posting = MeasurementStockPosting.objects.filter(line=line, quantity__gt=0).first()
     if posting and posting.material_id != item.material_id:
         raise ValidationError("O material da saída é diferente daquele baixado automaticamente pela medição.")
@@ -153,10 +159,11 @@ def _allocate(item, history, quantity, measured_quantity, reason, user):
         raise ValidationError("A quantidade vinculada excede a quantidade desse histórico de medição.")
     allocation = StockIssueAllocation.objects.create(
         item=item, history=history, quantity=quantity, measured_quantity=measured_quantity, reason=reason, created_by=user,
+        request_id=request_id,
     )
     from stock.measurement_posting import synchronize_measurement_stock
 
-    updated = synchronize_measurement_stock(line, user=user)
+    updated = synchronize_measurement_stock(line, user=user, previous_quantity=previous_quantity)
     if posting and updated and updated.pending_reason:
         raise ValidationError(updated.pending_reason)
     return allocation
@@ -175,7 +182,7 @@ def confirm_issue(issue_id, quantities, user, *, measured_quantity=None, reason=
         return issue
     if issue.source_history_id != history_id:
         raise ValidationError("O vínculo da saída foi alterado. Abra a conferência novamente.")
-    location = issue_locations().select_for_update().filter(pk=issue.location_id).first()
+    location = issue_locations(withdrawal=issue.is_withdrawal).select_for_update().filter(pk=issue.location_id).first()
     if location is None:
         raise ValidationError("Este almoxarifado não está habilitado para saídas por aplicação.")
     items = list(issue.items.select_related("material", "unit"))
@@ -189,9 +196,12 @@ def confirm_issue(issue_id, quantities, user, *, measured_quantity=None, reason=
         _check_quantity(quantity, "a quantidade conferida")
         if quantity > item.requested_quantity:
             raise ValidationError("A quantidade conferida excede a solicitada.")
+        reference = f"Retirada #{issue.pk} · {issue.responsible}" if issue.is_withdrawal else (
+            f"Saída por aplicação #{issue.pk}, item #{item.pk} · {issue.project_location}"
+        )
         item.movement = register_stock_movement(
             material=material, location=location, movement_type=StockMovementType.OUT, quantity=quantity,
-            created_by=user, note=f"Saída por aplicação #{issue.pk}, item #{item.pk} · {issue.project_location}",
+            created_by=user, note=reference,
         )
         item.quantity = quantity
         item.save(update_fields=["quantity", "movement"])
@@ -214,6 +224,45 @@ def allocate_issue_item(item_id, history_id, quantity, measured_quantity, reason
     history = draft_history(history_id)
     item = _lock_issue_item(item_id)
     return _allocate(item, history, quantity, measured_quantity, reason, user)
+
+
+@transaction.atomic
+def measure_withdrawal_item(
+    item_id, *, request_id, period, budget_item, project_location, application_date, quantity,
+    measured_quantity, reason, excess_justification, user,
+):
+    from billing.services.measurement_lines import add_or_merge_contracted_line
+
+    period = MeasurementPeriod.objects.select_for_update().get(pk=period.pk)
+    item = _lock_issue_item(item_id)
+    if not item.issue.is_withdrawal or not item.movement_id:
+        raise ValidationError("Confirme a retirada antes de registrar a aplicação.")
+    if {item.issue.location.project_id, budget_item.project_id, project_location.project_id} != {period.project_id}:
+        raise ValidationError("A retirada, a medição, o item e o local devem pertencer à mesma obra.")
+    measured_quantity = quantity if measured_quantity is None and item.unit_id == budget_item.unit_id else measured_quantity
+    _check_quantity(measured_quantity, "a medição")
+    previous = StockIssueAllocation.objects.filter(request_id=request_id).select_related("history__line").first()
+    if previous:
+        history = previous.history
+        if (previous.item_id, previous.created_by_id, history.line.period_id, history.line.item_id,
+            history.line.location_id, history.application_date, previous.quantity, previous.measured_quantity) != (
+            item.pk, user.pk, period.pk, budget_item.pk, project_location.pk, application_date, quantity, measured_quantity,
+        ):
+            raise ValidationError("Identificador de conferência já utilizado.")
+        return previous
+    if period.workflow_status != WorkflowStatus.DRAFT:
+        raise ValidationError("Escolha uma medição em rascunho.")
+
+    def link_application(history, previous_quantity):
+        return _allocate(item, history, quantity, measured_quantity, reason, user,
+                         request_id=request_id, previous_quantity=previous_quantity)
+
+    add_or_merge_contracted_line(
+        period=period, item=budget_item, location=project_location, qty_period=measured_quantity,
+        application_date=application_date, excess_justification=excess_justification,
+        created_by=user, on_history_created=link_application,
+    )
+    return StockIssueAllocation.objects.get(request_id=request_id)
 
 
 @transaction.atomic

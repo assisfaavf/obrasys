@@ -17,7 +17,7 @@ from billing.services.workflow import transition_measurement_status
 from catalog.models import BudgetItem, Discipline, Unit
 from core.models import Client, Project, ProjectLocation
 from stock.issues import allocate_issue_item, confirm_issue, create_issue, issue_item_totals, return_issue_item
-from stock.models import Material, MeasurementMaterial, StockBalance, StockIssue, StockIssueAllocation, StockLocation
+from stock.models import Material, MeasurementMaterial, ProjectStockSettings, StockBalance, StockIssue, StockIssueAllocation, StockLocation
 from stock.models import StockMovement, StockMovementType
 from stock.services import register_stock_movement
 
@@ -111,6 +111,73 @@ class StockIssueTests(TestCase):
         self.assertEqual(issue_item_totals(item)[2], 0)
         self.assertEqual(self.balance(), 10)
         self.assertEqual(StockMovement.objects.count(), 2)
+
+    def test_withdrawal_allows_partial_application_and_return_without_a_second_debit(self):
+        self.warehouse.application_issues_enabled = False
+        self.warehouse.save(update_fields=["application_issues_enabled"])
+        automatic_warehouse = StockLocation.objects.create(
+            code="AUTO", name="Almoxarifado das medições", project=self.project, location_type="PROJECT",
+        )
+        ProjectStockSettings.objects.create(project=self.project, warehouse=automatic_warehouse)
+        issues_url = reverse("stock:project_issues", args=[self.project.pk]) + "?retirada=1"
+        create_url = reverse("stock:project_issue_create", args=[self.project.pk, self.warehouse.pk]) + "?retirada=1"
+        self.assertContains(self.client.get(issues_url), create_url)
+        data = self.create_data()
+        del data["project_location"], data["discipline"]
+        creation = self.client.post(create_url, data)
+        issue = StockIssue.objects.get()
+        self.assertTrue(issue.is_withdrawal)
+        self.assertIsNone(issue.project_location)
+        self.assertIsNone(issue.discipline)
+        item = issue.items.get()
+        detail = reverse("stock:project_issue_detail", args=[self.project.pk, issue.pk])
+        self.assertRedirects(creation, detail)
+        self.assertEqual(self.balance(), 20)
+        for _ in range(2):
+            self.assertRedirects(self.client.post(detail, {"action": "confirm", f"item_{item.pk}": "10"}), detail)
+        item.refresh_from_db()
+        self.assertEqual(self.balance(), 10)
+        self.assertFalse(item.allocations.exists())
+        pending = self.client.get(issues_url + "&status=pendente")
+        self.assertEqual(list(pending.context["issues"]), [issue])
+
+        site = ProjectLocation.objects.create(project=self.project, code="202", name="Apartamento 202")
+        fields = {
+            "request_id": uuid4(), "period": self.period.pk, "budget_item": self.budget_item.pk,
+            "project_location": site.pk, "application_date": self.day.isoformat(), "quantity": "6",
+        }
+        application = {"action": "measure", "item": item.pk, **{f"apply-{item.pk}-{key}": value for key, value in fields.items()}}
+        for _ in range(2):
+            self.assertRedirects(self.client.post(detail, application), detail)
+        measured = item.allocations.get().history
+        self.assertEqual(measured.quantity_added, 6)
+        self.assertEqual(measured.line.location, site)
+        self.assertEqual(measured.line.qty_period, 6)
+        self.assertEqual(list(StockMovement.objects.values_list("movement_type", flat=True)), ["OUT", "IN"])
+        self.assertEqual(self.balance(), 10)
+
+        return_data = {"action": "return", "item": item.pk, f"return-{item.pk}-request_id": uuid4(),
+                       f"return-{item.pk}-quantity": "2", f"return-{item.pk}-reason": "Sobra"}
+        self.assertRedirects(self.client.post(detail, return_data), detail)
+        self.assertEqual(issue_item_totals(item), (2, 6, 2))
+        self.assertEqual(self.balance(), 12)
+        self.assertFalse(StockBalance.objects.filter(location=automatic_warehouse).exists())
+
+        application[f"apply-{item.pk}-request_id"] = uuid4()
+        application[f"apply-{item.pk}-quantity"] = "3"
+        self.assertContains(self.client.post(detail, application), "excede o saldo da saída")
+        measured.line.refresh_from_db()
+        self.assertEqual(measured.line.qty_period, 6)
+        self.assertEqual(measured.line.histories.count(), 1)
+        self.assertEqual(StockMovement.objects.count(), 3)
+
+        application[f"apply-{item.pk}-quantity"] = "2"
+        application[f"apply-{item.pk}-project_location"] = self.site.pk
+        self.assertRedirects(self.client.post(detail, application), detail)
+        self.assertEqual(issue_item_totals(item), (2, 8, 0))
+        self.assertEqual(self.balance(), 12)
+        self.assertEqual(StockMovement.objects.count(), 3)
+        self.assertFalse(self.client.get(issues_url + "&status=pendente").context["issues"].exists())
 
     def test_measurement_created_draft_uses_the_same_confirmation_route_and_rolls_back_invalid_allocation(self):
         measurement_url = reverse("stock:measurement_issues", args=[self.period.pk])
