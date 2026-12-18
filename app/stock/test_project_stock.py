@@ -136,13 +136,28 @@ class ProjectInventoryTests(TestCase):
         self.assertEqual(self.balance(warehouse=office), 10)
         self.assertEqual(self.balance(material=pipe, warehouse=ground), 25)
 
-    def test_unassigned_material_in_multi_warehouse_project_stays_pending(self):
+    def test_material_stored_in_only_one_warehouse_is_identified_without_configuration(self):
+        self.enable()
+        office = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="ESC", name="Escritório")
+        self.seed("6", warehouse=office)
+        self.seed("10", warehouse=self.other_warehouse)
+        line = self.add("4")
+        posting = MeasurementStockPosting.objects.get(line=line)
+        self.assertEqual(posting.pending_reason, "")
+        self.assertEqual(posting.warehouse, office)
+        self.assertEqual(self.balance(warehouse=office), 2)
+        self.assertEqual(self.balance(warehouse=self.other_warehouse), 10)
+        self.assertFalse(StockBalance.objects.filter(location=self.warehouse).exists())
+        self.assertEqual(StockMovement.objects.get(measurement=self.period).location, office)
+
+    def test_multiple_warehouses_with_stock_wait_for_preferred_origin(self):
         self.enable()
         self.seed("20")
         office = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="ESC", name="Escritório")
+        self.seed("1", warehouse=office)
         line = self.add("3")
         posting = MeasurementStockPosting.objects.get(line=line)
-        self.assertIn("Defina o almoxarifado", posting.pending_reason)
+        self.assertIn("saldo em mais de um almoxarifado", posting.pending_reason)
         self.assertEqual(self.balance(), 20)
         invalid = self.client.post(self.url, {
             "action": "material_warehouse", "material_warehouse-material": self.material.pk,
@@ -162,7 +177,21 @@ class ProjectInventoryTests(TestCase):
         posting.refresh_from_db()
         self.assertEqual(posting.pending_reason, "")
         self.assertEqual(posting.warehouse, office)
-        self.assertEqual(self.balance(warehouse=office), 4)
+        self.assertEqual(self.balance(warehouse=office), 5)
+
+    def test_material_without_stock_waits_and_uses_new_warehouse_balance_on_retry(self):
+        self.enable()
+        office = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="ESC", name="Escritório")
+        line = self.add("3")
+        posting = MeasurementStockPosting.objects.get(line=line)
+        self.assertIn("sem saldo nos almoxarifados ativos", posting.pending_reason)
+        self.assertFalse(StockMovement.objects.filter(measurement=self.period).exists())
+        self.seed("4", warehouse=office)
+        self.client.post(self.url, {"action": "retry", "posting": posting.pk})
+        posting.refresh_from_db()
+        self.assertEqual(posting.pending_reason, "")
+        self.assertEqual(posting.warehouse, office)
+        self.assertEqual(self.balance(warehouse=office), 1)
 
     def test_activation_keeps_existing_amounts_and_posts_new_contributions(self):
         self.seed("20")

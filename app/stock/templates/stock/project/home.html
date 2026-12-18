@@ -31,7 +31,7 @@
       </details>
       <details{% if material_warehouse_form.is_bound %} open{% endif %}>
         <summary>Definir almoxarifado por material</summary>
-        <p>Em obras com vários almoxarifados, associe cada material ao local usado na movimentação automática da medição.</p>
+        <p>A medição baixa do único almoxarifado com saldo. Quando há saldo em mais de um local, defina qual tem preferência.</p>
         <form method="post">{% csrf_token %}{{ material_warehouse_form.as_p }}
           <button name="action" value="material_warehouse">Salvar almoxarifado do material</button>
         </form>

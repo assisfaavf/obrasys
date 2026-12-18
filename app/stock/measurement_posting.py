@@ -9,7 +9,7 @@ from stock.material_matching import identification_unit, project_description_key
 from stock.models import (
     Material, MaterialEapReference, MaterialMeasurementWarehouse, MeasurementStockAction, MeasurementStockConsumption,
     MeasurementStockConsumptionStatus, MeasurementStockPosting, MeasurementStockRule, ProjectStockSettings, StockLocation,
-    StockIssueAllocation, StockLocationType, StockMovementType,
+    StockBalance, StockIssueAllocation, StockLocationType, StockMovementType,
 )
 from stock.purchase_import import normalize_description
 from stock.receiving import registered_conversions
@@ -65,16 +65,29 @@ def _post(posting, material, action, delta, user):
     )
 
 
-def _warehouse_for_material(material, configuration):
+def _warehouse_for_material(material, configuration, action):
     assigned = MaterialMeasurementWarehouse.objects.filter(material=material).values_list("warehouse_id", flat=True).first()
-    if assigned:
-        return assigned
     active = StockLocation.objects.filter(
         project_id=configuration.project_id, location_type=StockLocationType.PROJECT, is_active=True,
     )
+    if action == MeasurementStockAction.CONSUME:
+        stocked = StockBalance.objects.filter(
+            material=material, location__in=active, quantity__gt=0,
+        ).order_by("location_id").values_list("location_id", flat=True)
+        origins = list(stocked[:2])
+        if len(origins) == 1:
+            return origins[0], ""
+        if len(origins) > 1:
+            if assigned and stocked.filter(location_id=assigned).exists():
+                return assigned, ""
+            return None, f"{material.name} tem saldo em mais de um almoxarifado. Defina a origem no Estoque da obra."
+        if not assigned and active.count() != 1:
+            return None, f"{material.name} está sem saldo nos almoxarifados ativos da obra."
+    if assigned:
+        return assigned, ""
     if active.count() == 1:
-        return configuration.warehouse_id
-    return None
+        return configuration.warehouse_id, ""
+    return None, f"Defina o almoxarifado do material {material.name} no Estoque da obra."
 
 
 @transaction.atomic
@@ -120,10 +133,8 @@ def synchronize_measurement_stock(line, *, user=None, previous_quantity=None, al
     original_warehouse_id = posting.warehouse_id
     target_id = original_warehouse_id
     if not problem and desired and not (same_posting and posting.quantity >= desired):
-        target_id = _warehouse_for_material(material, configuration)
-        if not target_id:
-            problem = f"Defina o almoxarifado do material {material.name} no Estoque da obra."
-        elif same_posting and posting.quantity and target_id != original_warehouse_id:
+        target_id, problem = _warehouse_for_material(material, configuration, action)
+        if not problem and same_posting and posting.quantity and target_id != original_warehouse_id:
             problem = "O saldo desta linha já foi movimentado em outro almoxarifado. Registre a retirada adicional e vincule-a à medição."
 
     if not problem:
