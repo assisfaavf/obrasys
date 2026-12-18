@@ -712,6 +712,21 @@ class ProjectStockSettings(models.Model):
     enabled_at = models.DateTimeField(auto_now_add=True)
 
 
+class MaterialMeasurementWarehouse(models.Model):
+    material = models.OneToOneField(Material, on_delete=models.CASCADE, related_name="measurement_warehouse")
+    warehouse = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
+
+    def clean(self):
+        super().clean()
+        if not self.material_id or not self.warehouse_id:
+            return
+        if (
+            not self.material.project_id or self.warehouse.project_id != self.material.project_id
+            or self.warehouse.location_type != StockLocationType.PROJECT or not self.warehouse.is_active
+        ):
+            raise ValidationError({"warehouse": "Selecione um almoxarifado ativo da obra do material."})
+
+
 class MeasurementStockAction(models.TextChoices):
     CONSUME = "OUT", "Consumir"
     RECEIVE = "IN", "Dar entrada"

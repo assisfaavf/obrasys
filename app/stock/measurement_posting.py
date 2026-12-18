@@ -7,9 +7,9 @@ from django.db.models import Sum
 from billing.models import MeasurementPeriod, WorkflowStatus
 from stock.material_matching import identification_unit, project_description_key
 from stock.models import (
-    Material, MaterialEapReference, MeasurementStockAction, MeasurementStockConsumption,
+    Material, MaterialEapReference, MaterialMeasurementWarehouse, MeasurementStockAction, MeasurementStockConsumption,
     MeasurementStockConsumptionStatus, MeasurementStockPosting, MeasurementStockRule, ProjectStockSettings, StockLocation,
-    StockIssueAllocation, StockMovementType,
+    StockIssueAllocation, StockLocationType, StockMovementType,
 )
 from stock.purchase_import import normalize_description
 from stock.receiving import registered_conversions
@@ -65,6 +65,18 @@ def _post(posting, material, action, delta, user):
     )
 
 
+def _warehouse_for_material(material, configuration):
+    assigned = MaterialMeasurementWarehouse.objects.filter(material=material).values_list("warehouse_id", flat=True).first()
+    if assigned:
+        return assigned
+    active = StockLocation.objects.filter(
+        project_id=configuration.project_id, location_type=StockLocationType.PROJECT, is_active=True,
+    )
+    if active.count() == 1:
+        return configuration.warehouse_id
+    return None
+
+
 @transaction.atomic
 def synchronize_measurement_stock(line, *, user=None, previous_quantity=None, allow_closed=False):
     period = MeasurementPeriod.objects.select_for_update().get(pk=line.period_id)
@@ -97,29 +109,49 @@ def synchronize_measurement_stock(line, *, user=None, previous_quantity=None, al
         stock_movement__application_item__isnull=True,
     ).exclude(status__in=[MeasurementStockConsumptionStatus.REVERSED, MeasurementStockConsumptionStatus.CANCELLED]).exists():
         problem = "Concilie a baixa legada deste material antes de movimentar automaticamente."
-    posting.warehouse = StockLocation.objects.select_for_update().get(pk=posting.warehouse_id)
-    if not posting.warehouse.is_active or posting.warehouse.project_id != period.project_id:
-        problem = "O almoxarifado da integração está indisponível nesta obra."
     desired = (remaining * factor).quantize(QTY_Q) if material else Decimal("0")
     if not problem and desired > Decimal("99999999999.999"):
         problem = "A quantidade convertida excede o limite do estoque."
 
+    same_posting = (
+        material and posting.material_id == material.pk and posting.unit_id == material.unit_id
+        and posting.action == action
+    )
+    original_warehouse_id = posting.warehouse_id
+    target_id = original_warehouse_id
+    if not problem and desired and not (same_posting and posting.quantity >= desired):
+        target_id = _warehouse_for_material(material, configuration)
+        if not target_id:
+            problem = f"Defina o almoxarifado do material {material.name} no Estoque da obra."
+        elif same_posting and posting.quantity and target_id != original_warehouse_id:
+            problem = "O saldo desta linha já foi movimentado em outro almoxarifado. Registre a retirada adicional e vincule-a à medição."
+
+    if not problem:
+        warehouses = {
+            warehouse.pk: warehouse for warehouse in StockLocation.objects.select_for_update().filter(
+                pk__in={original_warehouse_id, target_id},
+            ).order_by("pk")
+        }
+        target = warehouses[target_id]
+        if desired and not (same_posting and posting.quantity >= desired) and (
+            not target.is_active or target.project_id != period.project_id or target.location_type != StockLocationType.PROJECT
+        ):
+            problem = "O almoxarifado do material está indisponível nesta obra."
+
     if not problem:
         try:
             with transaction.atomic():
-                more_of_same = (
-                    material and posting.material_id == material.pk and posting.unit_id == material.unit_id
-                    and posting.action == action
-                )
-                if more_of_same:
+                if same_posting and target_id == original_warehouse_id:
                     _post(posting, material, action, desired - posting.quantity, user)
                 else:
                     if posting.quantity:
                         _reverse(posting, user)
                     if desired:
+                        posting.warehouse = target
                         _post(posting, material, action, desired, user)
         except ValidationError as exc:
-            problem = " ".join(exc.messages)
+            posting.warehouse_id = original_warehouse_id
+            problem = f"{target.name}: {' '.join(exc.messages)}"
         else:
             posting.material = material
             posting.unit_id = material.unit_id if material else None

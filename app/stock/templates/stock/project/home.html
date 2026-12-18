@@ -18,16 +18,26 @@
   <section class="card">
     <h2>Integração com medições</h2>
     {% if configuration %}
-      <p>Almoxarifado automático: {{ configuration.warehouse }}. Ativo desde {{ configuration.enabled_at|date:"d/m/Y H:i" }}.</p>
+      <p>Integração ativa desde {{ configuration.enabled_at|date:"d/m/Y H:i" }}.</p>
     {% else %}
       <p>Escolha o almoxarifado para iniciar a integração com as medições desta obra.</p>
     {% endif %}
     {% if can_configure %}
       <details{% if warehouse_form.is_bound %} open{% endif %}>
-        <summary>Configurar almoxarifado</summary>
+        <summary>Configurar integração da obra</summary>
         <form method="post">{% csrf_token %}{{ warehouse_form.as_p }}
           <button name="action" value="warehouse">Salvar almoxarifado</button>
         </form>
+      </details>
+      <details{% if material_warehouse_form.is_bound %} open{% endif %}>
+        <summary>Definir almoxarifado por material</summary>
+        <p>Em obras com vários almoxarifados, associe cada material ao local usado na movimentação automática da medição.</p>
+        <form method="post">{% csrf_token %}{{ material_warehouse_form.as_p }}
+          <button name="action" value="material_warehouse">Salvar almoxarifado do material</button>
+        </form>
+        {% if material_warehouses %}
+          <ul>{% for assignment in material_warehouses %}<li>{{ assignment.material }} · {{ assignment.warehouse }}</li>{% endfor %}</ul>
+        {% endif %}
       </details>
       <details{% if rule_form.is_bound %} open{% endif %}>
         <summary>Definir regra por item da EAP</summary>

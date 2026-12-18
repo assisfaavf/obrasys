@@ -18,7 +18,7 @@ from stock.issues import (
     adopt_legacy_issue, allocate_issue_item, confirm_issue, create_issue, issue_item_totals, issue_locations, measure_withdrawal_item,
     return_issue_item, unlink_issue_allocation,
 )
-from stock.models import ProjectStockSettings, StockIssue, StockIssueAllocation
+from stock.models import MeasurementStockPosting, ProjectStockSettings, StockIssue, StockIssueAllocation
 from stock.project_routes import stock_url
 
 
@@ -226,10 +226,14 @@ def measurement_issues_view(request, measurement_id, project_id=None):
             messages.success(request, "Vínculo removido.")
         return redirect(stock_url(project_id, "measurement_issues", period.pk))
     allocations = StockIssueAllocation.objects.filter(history__line__period=period).select_related(
-        "item__issue", "item__material", "item__unit", "history__line__location",
+        "item__issue__location", "item__material", "item__unit", "history__line__location",
     )
+    automatic_postings = MeasurementStockPosting.objects.filter(
+        line__period=period, quantity__gt=0,
+    ).select_related("warehouse", "material", "unit").order_by("warehouse__name", "material__name", "pk")
     return render(request, "stock/issues/measurement.html", {
         "period": period, "is_draft": is_draft, "allocations": allocations,
+        "automatic_postings": automatic_postings,
         "create_form": create_form, "link_form": link_form, "legacy_form": legacy_form,
         "show_legacy": legacy_form.is_bound or (is_draft and legacy_issue_movements(period).exists()),
         "project_id": project_id, "automatic": automatic,

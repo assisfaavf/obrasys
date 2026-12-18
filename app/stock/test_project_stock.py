@@ -11,7 +11,7 @@ from billing.services.measurement_lines import add_or_merge_contracted_line, upd
 from billing.services.workflow import transition_measurement_status
 from catalog.models import BudgetItem, BudgetItemAdditionalMaterial, Discipline, Unit
 from core.models import Client, Project, ProjectLocation
-from stock.issues import allocate_issue_item, confirm_issue, create_issue
+from stock.issues import allocate_issue_item, confirm_issue, create_issue, measure_withdrawal_item
 from stock.material_matching import description_key
 from stock.models import (
     Material, MaterialEapReference, MeasurementStockAction, MeasurementStockPosting, MeasurementStockRule,
@@ -90,6 +90,79 @@ class ProjectInventoryTests(TestCase):
         line.delete()
         self.assertEqual(self.balance(), 20)
         self.assertFalse(MeasurementStockPosting.objects.exists())
+
+    def test_same_measurement_uses_each_material_warehouse_and_preserves_the_withdrawal(self):
+        self.enable()
+        office = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="ESC", name="Escritório")
+        ground = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="TER", name="Térreo")
+        pipe = Material.objects.create(code="PAL-TUBO", name="Tubo PVC", project=self.project, unit=self.unit)
+        pipe_item = BudgetItem.objects.create(
+            project=self.project, eap_code="3.2", description=pipe.name, unit=self.unit, qty_contracted=100,
+        )
+        self.seed("25")
+        self.seed("20", warehouse=office)
+        self.seed("25", material=pipe, warehouse=ground)
+        for material, warehouse in ((self.material, office), (pipe, ground)):
+            self.assertRedirects(self.client.post(self.url, {
+                "action": "material_warehouse", "material_warehouse-material": material.pk,
+                "material_warehouse-warehouse": warehouse.pk,
+            }), self.url)
+        issue = create_issue(
+            request_id=uuid4(), location=office, user=self.user, withdrawal=True,
+            header=dict(application_date=self.date, responsible="Equipe"),
+            lines=[(self.material, Decimal("10"))],
+        )
+        item = issue.items.get()
+        confirm_issue(issue.pk, {item.pk: Decimal("10")}, self.user)
+        measure_withdrawal_item(
+            item.pk, request_id=uuid4(), period=self.period, budget_item=self.item, project_location=self.site,
+            application_date=self.date, quantity=Decimal("6"), measured_quantity=None, reason="",
+            excess_justification="", user=self.user,
+        )
+        self.assertEqual(self.balance(warehouse=office), 10)
+        self.assertFalse(StockMovement.objects.filter(measurement=self.period).exists())
+        self.add("2")
+        self.add("4", item=pipe_item)
+        self.assertEqual(self.balance(warehouse=office), 8)
+        self.assertEqual(self.balance(material=pipe, warehouse=ground), 21)
+        self.assertEqual(self.balance(), 25)
+        self.assertEqual(set(StockMovement.objects.filter(measurement=self.period).values_list("location_id", "quantity")),
+                         {(office.pk, Decimal("2")), (ground.pk, Decimal("4"))})
+        measurement_stock = self.client.get(reverse("stock:project_measurement_issues", args=[self.project.pk, self.period.pk]))
+        self.assertContains(measurement_stock, "Movimentações automáticas")
+        self.assertContains(measurement_stock, "Escritório")
+        self.assertContains(measurement_stock, "Térreo")
+        transition_measurement_status(self.period, WorkflowStatus.CANCELLED, self.user, "Cancelada para teste")
+        self.assertEqual(self.balance(warehouse=office), 10)
+        self.assertEqual(self.balance(material=pipe, warehouse=ground), 25)
+
+    def test_unassigned_material_in_multi_warehouse_project_stays_pending(self):
+        self.enable()
+        self.seed("20")
+        office = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="ESC", name="Escritório")
+        line = self.add("3")
+        posting = MeasurementStockPosting.objects.get(line=line)
+        self.assertIn("Defina o almoxarifado", posting.pending_reason)
+        self.assertEqual(self.balance(), 20)
+        invalid = self.client.post(self.url, {
+            "action": "material_warehouse", "material_warehouse-material": self.material.pk,
+            "material_warehouse-warehouse": self.other_warehouse.pk,
+        })
+        self.assertEqual(invalid.context["material_warehouse_form"].errors.as_data()["warehouse"][0].code, "invalid_choice")
+        self.assertRedirects(self.client.post(self.url, {
+            "action": "material_warehouse", "material_warehouse-material": self.material.pk,
+            "material_warehouse-warehouse": office.pk,
+        }), self.url)
+        self.client.post(self.url, {"action": "retry", "posting": posting.pk})
+        posting.refresh_from_db()
+        self.assertIn("Escritório", posting.pending_reason)
+        self.assertEqual(self.balance(), 20)
+        self.seed("7", warehouse=office)
+        self.client.post(self.url, {"action": "retry", "posting": posting.pk})
+        posting.refresh_from_db()
+        self.assertEqual(posting.pending_reason, "")
+        self.assertEqual(posting.warehouse, office)
+        self.assertEqual(self.balance(warehouse=office), 4)
 
     def test_activation_keeps_existing_amounts_and_posts_new_contributions(self):
         self.seed("20")
