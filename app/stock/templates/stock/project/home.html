@@ -1,0 +1,90 @@
+{% extends "billing/base.html" %}
+{% load static %}
+{% block title %}Estoque da obra · {{ project }}{% endblock %}
+{% block content %}
+  <h1>Estoque da obra</h1>
+  <p>{{ project }} · <a href="{% url 'billing:project_detail' project.pk %}">Voltar à obra</a></p>
+  <nav class="actions" aria-label="Estoque">
+    <a class="button" href="{% url 'stock:project_stock_balances' project.pk %}">Saldo por almoxarifado</a>
+    <a class="button" href="{% url 'stock:project_stock_report' project.pk %}">Relatório de Estoque</a>
+    {% if can_move %}
+      <a href="{% url 'stock:project_receipts' project.pk %}">Recebimentos e NF-e</a>
+      <a href="{% url 'stock:project_issues' project.pk %}">Saídas por aplicação</a>
+      <a href="#movimentacao-avulsa">Movimentação avulsa</a>
+    {% endif %}
+  </nav>
+  {% include "stock/project/_warehouse_balances.html" with rows=balances only %}
+  <section class="card">
+    <h2>Integração com medições</h2>
+    {% if configuration %}
+      <p>Almoxarifado automático: {{ configuration.warehouse }}. Ativo desde {{ configuration.enabled_at|date:"d/m/Y H:i" }}.</p>
+    {% else %}
+      <p>Escolha o almoxarifado para iniciar a integração com as medições desta obra.</p>
+    {% endif %}
+    {% if can_configure %}
+      <details{% if warehouse_form.is_bound %} open{% endif %}>
+        <summary>Configurar almoxarifado</summary>
+        <form method="post">{% csrf_token %}{{ warehouse_form.as_p }}
+          <button name="action" value="warehouse">Salvar almoxarifado</button>
+        </form>
+      </details>
+      <details{% if rule_form.is_bound %} open{% endif %}>
+        <summary>Definir regra por item da EAP</summary>
+        <form method="post">{% csrf_token %}{{ rule_form.as_p }}
+          <button name="action" value="rule">Salvar regra</button>
+        </form>
+        {% if rules %}
+          <ul>{% for rule in rules %}<li>{{ rule.item }} · {{ rule.get_action_display }}{% if rule.material %} · {{ rule.material }} · fator {{ rule.factor }}{% endif %}</li>{% endfor %}</ul>
+        {% endif %}
+      </details>
+    {% endif %}
+    {% if can_link and periods %}
+      <details>
+        <summary>Vincular saídas já entregues</summary>
+        <ul>{% for period in periods %}<li><a href="{% url 'stock:project_measurement_issues' project.pk period.pk %}">Medição {{ period.number }} · {{ period.ref_month|date:"m/Y" }}</a></li>{% endfor %}</ul>
+      </details>
+    {% endif %}
+  </section>
+  <section class="card">
+    <h2>Pendências das medições</h2>
+    {% if pending %}
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Medição</th><th>Item</th><th>Pendência</th>{% if can_move %}<th>Ação</th>{% endif %}</tr></thead>
+          <tbody>{% for posting in pending %}
+            <tr>
+              <td><a href="{% url 'billing:measurement_detail' posting.line.period_id %}">{{ posting.line.period.number }}</a></td>
+              <td>{{ posting.line.item|default:posting.line.extra_description }}</td><td>{{ posting.pending_reason }}</td>
+              {% if can_move %}<td><form method="post">{% csrf_token %}<input type="hidden" name="posting" value="{{ posting.pk }}"><button name="action" value="retry">Tentar novamente</button></form></td>{% endif %}
+            </tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+    {% else %}
+      <p>Nenhuma pendência de integração.</p>
+    {% endif %}
+  </section>
+  {% if can_move %}
+    <section class="card" id="movimentacao-avulsa">
+      <h2>Movimentação avulsa</h2>
+      <p>Registre entradas, saídas e ajustes no almoxarifado escolhido, independentemente da medição. Para mover saldo entre almoxarifados, selecione Transferência e informe o destino.</p>
+      <form method="post" id="stock-movement-form">
+        {% csrf_token %}
+        {{ movement_form.non_field_errors }}
+        {{ movement_form.request_id.errors }}{{ movement_form.request_id }}
+        <div>{{ movement_form.movement_type.as_field_group }}</div>
+        <div>{{ movement_form.location.as_field_group }}</div>
+        <div>{{ movement_form.material.as_field_group }}</div>
+        <div>{{ movement_form.quantity.as_field_group }}</div>
+        <fieldset class="stock-movement-destination" data-movement-destination>
+          <legend>Destino da transferência</legend>
+          <div>{{ movement_form.target_location.as_field_group }}</div>
+          <div>{{ movement_form.target_material.as_field_group }}</div>
+        </fieldset>
+        <div>{{ movement_form.note.as_field_group }}</div>
+        <button class="button primary" name="action" value="movement">Registrar movimentação</button>
+      </form>
+    </section>
+    <script src="{% static 'stock/project_movement.js' %}" defer></script>
+  {% endif %}
+{% endblock %}

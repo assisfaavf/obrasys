@@ -1,0 +1,55 @@
+{% extends "billing/base.html" %}
+{% block title %}Saídas da medição {{ period.number }}{% endblock %}
+{% block content %}
+  <h1>Saídas da medição {{ period.number }}</h1>
+  <p>{{ period.project }} · <a href="{% url 'stock:project_stock' period.project_id %}">Voltar ao estoque da obra</a> · <a href="{% url 'billing:measurement_detail' period.pk %}">Abrir medição</a></p>
+  <h2>Aplicações vinculadas</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Saída</th><th>Material</th><th>Histórico</th><th>Quantidade de estoque</th><th>Quantidade medida</th>{% if is_draft %}<th>Ação</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for allocation in allocations %}
+          <tr>
+            <td><a href="{% if project_id %}{% url 'stock:project_issue_detail' project_id allocation.item.issue_id %}{% else %}{% url 'stock:issue_detail' allocation.item.issue_id %}{% endif %}">#{{ allocation.item.issue_id }}</a></td>
+            <td>{{ allocation.item.material }}</td>
+            <td>{{ allocation.history.application_date|date:"d/m/Y" }} · {{ allocation.history.line.location|default:"Sem local" }}</td>
+            <td>{{ allocation.quantity }} {{ allocation.item.unit.code }}</td><td>{{ allocation.measured_quantity }}</td>
+            {% if is_draft %}
+              <td><form method="post">{% csrf_token %}
+                <input name="allocation" type="hidden" value="{{ allocation.pk }}">
+                <button name="action" value="unlink">Desvincular</button>
+              </form></td>
+            {% endif %}
+          </tr>
+        {% empty %}
+          <tr><td colspan="6">Nenhuma aplicação vinculada.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if is_draft %}
+    <section class="card">
+      <h2>Vincular saída existente</h2>
+      <p>Use uma saída já confirmada pelo almoxarifado. Informe a quantidade na unidade da medição quando ela for diferente da unidade do estoque.</p>
+      <form method="post">{% csrf_token %}{{ link_form.as_p }}
+        <button name="action" value="link">Vincular saída</button>
+      </form>
+    </section>
+    {% if show_legacy %}
+      <section class="card">
+        <h2>Vincular baixa legada</h2>
+        <p>Use a movimentação já feita pela medição quando ela corresponder à aplicação.</p>
+        <form method="post">{% csrf_token %}{{ legacy_form.as_p }}
+          <button name="action" value="legacy">Vincular baixa legada</button>
+        </form>
+      </section>
+    {% endif %}
+    {% if not automatic %}<section class="card">
+      <h2>Registrar aplicação e vincular</h2>
+      <p>Use este caminho quando o material ainda vai sair do almoxarifado.</p>
+      <form method="get">{{ create_form.as_p }}
+        <button name="action" value="create">Preparar nova saída</button>
+      </form>
+    </section>{% endif %}
+  {% endif %}
+{% endblock %}

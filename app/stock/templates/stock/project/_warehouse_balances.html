@@ -1,0 +1,30 @@
+{% load stock_format %}
+<section class="card" aria-labelledby="saldo-por-almoxarifado">
+  {% if not has_page_heading %}
+    <h2 id="saldo-por-almoxarifado">Saldo por almoxarifado</h2>
+  {% endif %}
+  <div class="table-scroll">
+    <table aria-labelledby="saldo-por-almoxarifado">
+      <thead>
+        <tr>
+          <th scope="col">Almoxarifado</th>
+          <th scope="col">Material</th>
+          <th scope="col">Quantidade</th>
+          <th scope="col">Unidade</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            <td>{{ row.location_name }}</td>
+            <td>{{ row.material_name }}</td>
+            <td>{{ row.quantity|quantity_for_unit:row.unit }}</td>
+            <td>{{ row.unit }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4">{% if has_filters %}Nenhum material com saldo para os filtros selecionados.{% else %}Nenhum material com saldo.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

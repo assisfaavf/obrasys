@@ -10,10 +10,12 @@ from stock.models import (
     MeasurementStockConsumption,
     MeasurementStockConsumptionStatus,
     MeasurementStockConsumptionType,
+    ProjectStockSettings,
     PurchaseRequest,
     PurchaseRequestItem,
     PurchaseRequestStatus,
     StockBalance,
+    StockIssueItem,
     StockLocation,
     StockLocationType,
     StockMovementType,
@@ -63,6 +65,13 @@ def _active_consumption(measurement_material: MeasurementMaterial) -> Measuremen
         .exclude(status__in=[MeasurementStockConsumptionStatus.REVERSED, MeasurementStockConsumptionStatus.CANCELLED])
         .order_by("-id")
         .first()
+    )
+
+
+def _used_as_issue(consumption):
+    return (
+        consumption and consumption.stock_movement_id
+        and StockIssueItem.objects.filter(movement_id=consumption.stock_movement_id).exists()
     )
 
 
@@ -119,8 +128,14 @@ def sync_measurement_material_consumption(
         .select_related("measurement__project", "material", "stock_location")
         .get(pk=measurement_material.pk)
     )
-    if not _is_editable_measurement(measurement_material.measurement):
-        return _active_consumption(measurement_material)
+    active = _active_consumption(measurement_material)
+    if (
+        not _is_editable_measurement(measurement_material.measurement)
+        or (measurement_material.stock_location_id and measurement_material.stock_location.application_issues_enabled)
+        or _used_as_issue(active)
+        or ProjectStockSettings.objects.filter(project_id=measurement_material.measurement.project_id).exists()
+    ):
+        return active
 
     if previous and _material_or_location_changed(measurement_material, previous):
         reverse_measurement_material_consumption(
@@ -128,8 +143,9 @@ def sync_measurement_material_consumption(
             reason="Material ou local de estoque alterado",
             user=user,
         )
+        active = None
 
-    consumption = _ensure_consumption(measurement_material)
+    consumption = active or _ensure_consumption(measurement_material)
     desired_quantity = q_qty(measurement_material.quantity)
     current_consumed = q_qty(consumption.consumed_quantity)
 
@@ -254,6 +270,8 @@ def reverse_measurement_material_consumption(
     )
     consumption = _active_consumption(measurement_material)
     if not consumption:
+        return None
+    if _used_as_issue(consumption):
         return None
     if q_qty(consumption.consumed_quantity) > 0:
         movement = register_stock_movement(

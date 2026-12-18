@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models, transaction
 from django.db.models import Q
 
@@ -138,6 +139,9 @@ class PurchaseRequestItemStatus(models.TextChoices):
 
 class Material(models.Model):
     code = models.CharField(max_length=40, unique=True)
+    project = models.ForeignKey(
+        "core.Project", on_delete=models.PROTECT, related_name="stock_materials", null=True, blank=True,
+    )
     name = models.CharField(max_length=255)
     category = models.CharField(max_length=120, blank=True, default="")
     subcategory = models.CharField(max_length=120, blank=True, default="")
@@ -185,6 +189,111 @@ class MaterialAlias(models.Model):
         super().save(*args, **kwargs)
 
 
+class MaterialSupplierReference(models.Model):
+    material = models.ForeignKey(Material, on_delete=models.CASCADE, related_name="supplier_references")
+    supplier_document = models.CharField("documento do fornecedor", max_length=14, validators=[RegexValidator(r"\A(?:[0-9]{11}|[0-9]{14})\Z")])
+    supplier_code = models.CharField("código do fornecedor", max_length=80)
+    access_key = models.CharField(
+        "chave da NF-e de referência", max_length=44, blank=True, default="",
+        validators=[RegexValidator(r"\A[0-9]{44}\Z")],
+    )
+    quotation_number = models.CharField("número do orçamento de referência", max_length=40, blank=True, default="")
+    item_number = models.PositiveIntegerField("item no documento de referência")
+
+    class Meta:
+        verbose_name = "referência de material do fornecedor"
+        verbose_name_plural = "referências de materiais dos fornecedores"
+        indexes = [models.Index(fields=["supplier_document", "supplier_code"], name="stock_supplier_reference_idx")]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(access_key="") ^ Q(quotation_number=""), name="stock_supplier_reference_has_one_source",
+            ),
+            models.UniqueConstraint(
+                fields=["material", "access_key", "item_number"], condition=~Q(access_key=""),
+                name="stock_unique_supplier_reference_item",
+            ),
+            models.UniqueConstraint(
+                fields=["material", "supplier_document", "quotation_number", "item_number"],
+                condition=~Q(quotation_number=""), name="stock_unique_supplier_quote_item",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if bool(self.access_key) == bool(self.quotation_number):
+            raise ValidationError("Informe a chave da NF-e ou o número do orçamento de referência.")
+
+
+class MaterialEapReference(models.Model):
+    material = models.ForeignKey(Material, on_delete=models.CASCADE, related_name="eap_references")
+    eap_code = models.CharField("código da EAP", max_length=40)
+    stock_description = models.CharField("descrição na planilha de estoque", max_length=255)
+    source_unit = models.CharField("unidade na EAP", max_length=40)
+    description_key = models.CharField(max_length=64, db_index=True, editable=False)
+
+    class Meta:
+        verbose_name = "referência de material da EAP"
+        verbose_name_plural = "referências de materiais da EAP"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["material", "eap_code", "description_key", "source_unit"], name="unique_material_eap_reference",
+            ),
+        ]
+
+
+class MaterialUnitConversion(models.Model):
+    material = models.ForeignKey(Material, on_delete=models.CASCADE, related_name="unit_conversions")
+    source_unit = models.CharField("unidade no XML", max_length=40)
+    normalized_source_unit = models.CharField(max_length=40, editable=False)
+    target_unit = models.ForeignKey("catalog.Unit", verbose_name="unidade de estoque", on_delete=models.PROTECT)
+    factor = models.DecimalField("fator multiplicador", max_digits=16, decimal_places=8)
+    reason = models.CharField("justificativa da regra", max_length=255)
+    is_active = models.BooleanField("ativa", default=True)
+
+    class Meta:
+        verbose_name = "conversão de unidade no recebimento"
+        verbose_name_plural = "conversões de unidade no recebimento"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["material", "normalized_source_unit", "target_unit"],
+                name="unique_receipt_material_conversion",
+            ),
+            models.CheckConstraint(condition=Q(factor__gt=0), name="receipt_conversion_factor_positive"),
+        ]
+
+    def __str__(self):
+        return f"{self.material.code}: {self.source_unit} → {self.target_unit.code}"
+
+    @property
+    def review_token(self):
+        return f"{self.pk}:{self.factor:f}"
+
+    def clean(self):
+        super().clean()
+        from stock.purchase_import import normalize_description
+
+        self.normalized_source_unit = normalize_description(self.source_unit)
+        if not self.normalized_source_unit:
+            raise ValidationError({"source_unit": "Informe uma unidade de origem válida."})
+        if self.is_active and self.material_id and self.target_unit_id and self.target_unit_id != self.material.unit_id:
+            raise ValidationError({"target_unit": "Use a unidade atual do cadastro do material."})
+        if self.target_unit_id and self.normalized_source_unit in {
+            normalize_description(self.target_unit.code), normalize_description(self.target_unit.name),
+        }:
+            raise ValidationError({"source_unit": "Informe uma unidade diferente da unidade de estoque."})
+        if self.material_id and self.target_unit_id and MaterialUnitConversion.objects.filter(
+            material_id=self.material_id, normalized_source_unit=self.normalized_source_unit,
+            target_unit_id=self.target_unit_id,
+        ).exclude(pk=self.pk).exists():
+            raise ValidationError({"source_unit": "Já existe uma regra para esta unidade e material."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        if kwargs.get("update_fields") and "source_unit" in kwargs["update_fields"]:
+            kwargs["update_fields"] = {*kwargs["update_fields"], "normalized_source_unit"}
+        super().save(*args, **kwargs)
+
+
 class StockLocation(models.Model):
     code = models.CharField(max_length=40, unique=True)
     name = models.CharField(max_length=255)
@@ -201,6 +310,7 @@ class StockLocation(models.Model):
         blank=True,
     )
     is_active = models.BooleanField(default=True)
+    application_issues_enabled = models.BooleanField("saídas por aplicação habilitadas", default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -223,6 +333,8 @@ class StockLocation(models.Model):
 
     def clean(self):
         super().clean()
+        if self.application_issues_enabled and self.location_type != StockLocationType.PROJECT:
+            raise ValidationError({"application_issues_enabled": "Habilite as saídas em um almoxarifado de obra."})
         if self.location_type == StockLocationType.CENTRAL and self.project_id:
             raise ValidationError("Estoque central nao deve estar vinculado a uma obra.")
         if self.location_type == StockLocationType.PROJECT and not self.project_id:
@@ -262,6 +374,8 @@ class StockBalance(models.Model):
 
 class StockMovement(models.Model):
     material = models.ForeignKey("stock.Material", on_delete=models.PROTECT, related_name="stock_movements")
+    target_material = models.ForeignKey("stock.Material", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    project_operation_id = models.UUIDField(unique=True, null=True, blank=True, editable=False)
     location = models.ForeignKey("stock.StockLocation", on_delete=models.PROTECT, related_name="stock_movements")
     target_location = models.ForeignKey(
         "stock.StockLocation",
@@ -317,6 +431,10 @@ class StockMovement(models.Model):
             raise ValidationError("Quantidade movimentada deve ser > 0.")
         if self.balance_after is not None and self.balance_after < 0:
             raise ValidationError("Saldo apos movimentacao nao pode ser negativo.")
+        if self.target_material_id and (
+            self.movement_type != StockMovementType.TRANSFER or self.target_material.unit_id != self.material.unit_id
+        ):
+            raise ValidationError("O material do destino exige uma transferência na mesma unidade de estoque.")
         if self.movement_type == StockMovementType.TRANSFER:
             if not self.target_location_id:
                 raise ValidationError("Transferencia exige local de destino.")
@@ -434,6 +552,197 @@ class InitialStockImportItem(models.Model):
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
+
+
+class StockReceipt(models.Model):
+    access_key = models.CharField(max_length=44, unique=True, null=True, blank=True)
+    request_id = models.UUIDField(unique=True, null=True, blank=True)
+    invoice_number = models.CharField(max_length=9, blank=True)
+    supplier_document = models.CharField(max_length=14, blank=True)
+    source = models.CharField(max_length=255)
+    reason = models.CharField(max_length=255, blank=True)
+    issued_on = models.DateField(null=True, blank=True)
+    received_on = models.DateField()
+    original_xml = models.BinaryField(null=True)
+    destination = models.ForeignKey("stock.StockLocation", on_delete=models.PROTECT)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+",
+    )
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(Q(access_key__isnull=False, request_id__isnull=True)
+                           | Q(access_key__isnull=True, request_id__isnull=False)),
+                name="stock_receipt_one_origin",
+            ),
+        ]
+
+
+class StockReceiptItem(models.Model):
+    receipt = models.ForeignKey(StockReceipt, on_delete=models.CASCADE, related_name="items")
+    number = models.PositiveIntegerField()
+    supplier_code = models.CharField(max_length=80, blank=True)
+    description = models.CharField(max_length=255)
+    match_description_key = models.CharField(max_length=64, blank=True, editable=False, db_index=True)
+    original_unit = models.CharField(max_length=40)
+    original_quantity = models.DecimalField(max_digits=19, decimal_places=4)
+    material = models.ForeignKey("stock.Material", on_delete=models.PROTECT, null=True)
+    new_material_unit = models.ForeignKey("catalog.Unit", on_delete=models.PROTECT, null=True, blank=True)
+    new_material_attributes = models.JSONField(default=dict, blank=True)
+    confirmed_quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True)
+    confirmed_unit = models.CharField(max_length=40, blank=True)
+    conversion_factor = models.DecimalField(max_digits=16, decimal_places=8, null=True)
+    applied_conversion = models.ForeignKey(MaterialUnitConversion, on_delete=models.PROTECT, null=True, blank=True)
+    learned_from = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="learned_items")
+    review_note = models.CharField(max_length=255, blank=True)
+    movement = models.OneToOneField("stock.StockMovement", on_delete=models.PROTECT, null=True)
+
+    class Meta:
+        ordering = ["number"]
+        constraints = [
+            models.UniqueConstraint(fields=["receipt", "number"], name="stock_receipt_item_number_unique"),
+        ]
+
+    def save(self, *args, **kwargs):
+        from stock.material_matching import description_key
+
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None or "description" in update_fields:
+            self.match_description_key = description_key(self.description)
+            if update_fields is not None:
+                kwargs["update_fields"] = {*update_fields, "match_description_key"}
+        super().save(*args, **kwargs)
+
+
+class StockIssue(models.Model):
+    request_id = models.UUIDField(unique=True, editable=False)
+    location = models.ForeignKey(StockLocation, on_delete=models.PROTECT, related_name="application_issues")
+    project_location = models.ForeignKey("core.ProjectLocation", on_delete=models.PROTECT)
+    environment = models.ForeignKey("billing.PredefinedEnvironment", on_delete=models.PROTECT, null=True, blank=True)
+    discipline = models.ForeignKey("catalog.Discipline", on_delete=models.PROTECT)
+    application_date = models.DateField()
+    responsible = models.CharField(max_length=150)
+    reference = models.CharField(max_length=150, blank=True)
+    source_history = models.ForeignKey(
+        "billing.MeasurementLineHistory", on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+",
+    )
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-application_date", "-pk"]
+
+    def __str__(self):
+        return f"Saída #{self.pk} · {self.project_location} · {self.discipline}"
+
+    def clean(self):
+        super().clean()
+        if self.location_id and self.project_location_id and self.project_location.project_id != self.location.project_id:
+            raise ValidationError("O apartamento ou a área comum deve pertencer à obra do almoxarifado.")
+        if self.location_id and self.environment_id and self.environment.project_id != self.location.project_id:
+            raise ValidationError("O ambiente deve pertencer à obra do almoxarifado.")
+
+
+class StockIssueItem(models.Model):
+    issue = models.ForeignKey(StockIssue, on_delete=models.PROTECT, related_name="items")
+    material = models.ForeignKey(Material, on_delete=models.PROTECT)
+    unit = models.ForeignKey("catalog.Unit", on_delete=models.PROTECT)
+    requested_quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+    movement = models.OneToOneField(StockMovement, on_delete=models.PROTECT, null=True, related_name="application_item")
+
+    class Meta:
+        ordering = ["material_id", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["issue", "material"], name="unique_material_per_issue"),
+            models.CheckConstraint(condition=Q(requested_quantity__gt=0), name="issue_requested_quantity_positive"),
+            models.CheckConstraint(
+                condition=Q(quantity__isnull=True) | Q(quantity__gt=0, quantity__lte=models.F("requested_quantity")),
+                name="issue_confirmed_quantity_valid",
+            ),
+        ]
+
+    @property
+    def pending_quantity(self):
+        return self.requested_quantity - (self.quantity or Decimal("0"))
+
+
+class StockIssueAllocation(models.Model):
+    item = models.ForeignKey(StockIssueItem, on_delete=models.PROTECT, related_name="allocations")
+    history = models.ForeignKey("billing.MeasurementLineHistory", on_delete=models.CASCADE, related_name="stock_allocations")
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    measured_quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    reason = models.CharField(max_length=255, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["item", "history"], name="unique_issue_allocation_per_history"),
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0, measured_quantity__gt=0), name="issue_allocation_quantities_positive",
+            ),
+        ]
+
+
+class StockIssueReturn(models.Model):
+    request_id = models.UUIDField(unique=True, editable=False)
+    item = models.ForeignKey(StockIssueItem, on_delete=models.PROTECT, related_name="returns")
+    movement = models.OneToOneField(StockMovement, on_delete=models.PROTECT)
+
+
+class ProjectStockSettings(models.Model):
+    project = models.OneToOneField("core.Project", on_delete=models.CASCADE, related_name="inventory_settings")
+    warehouse = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
+    enabled_at = models.DateTimeField(auto_now_add=True)
+
+
+class MeasurementStockAction(models.TextChoices):
+    CONSUME = "OUT", "Consumir"
+    RECEIVE = "IN", "Dar entrada"
+    IGNORE = "IGNORE", "Sem movimentação"
+
+
+class MeasurementStockRule(models.Model):
+    item = models.OneToOneField("catalog.BudgetItem", on_delete=models.CASCADE, related_name="measurement_stock_rule")
+    action = models.CharField(max_length=6, choices=MeasurementStockAction.choices)
+    material = models.ForeignKey(Material, on_delete=models.PROTECT, null=True, blank=True)
+    factor = models.DecimalField(max_digits=16, decimal_places=8, default=Decimal("1"))
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(factor__gt=0), name="measurement_stock_factor_positive"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.action == MeasurementStockAction.IGNORE:
+            if self.material_id:
+                raise ValidationError({"material": "Deixe o material vazio para um item sem movimentação."})
+        elif self.item_id and (not self.material_id or self.material.project_id != self.item.project_id):
+            raise ValidationError({"material": "Selecione um material do catálogo desta obra."})
+
+
+class MeasurementStockPosting(models.Model):
+    line = models.OneToOneField("billing.MeasurementLine", on_delete=models.CASCADE, related_name="stock_posting")
+    warehouse = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
+    material = models.ForeignKey(Material, on_delete=models.PROTECT, null=True, blank=True)
+    unit = models.ForeignKey("catalog.Unit", on_delete=models.PROTECT, null=True, blank=True)
+    action = models.CharField(max_length=6, choices=MeasurementStockAction.choices, blank=True)
+    baseline_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal("0"))
+    quantity = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal("0"))
+    pending_reason = models.CharField(max_length=255, blank=True)
 
 
 class StockImport(models.Model):

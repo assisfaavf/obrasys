@@ -1,0 +1,52 @@
+{% extends "billing/base.html" %}
+{% block title %}Saída #{{ issue.pk }}{% endblock %}
+{% block content %}
+  <h1>Saída #{{ issue.pk }}</h1>
+  <p>{{ issue.location }} · {{ issue.project_location }} · {{ issue.discipline }}{% if issue.environment %} · {{ issue.environment }}{% endif %}</p>
+  <p>{{ issue.application_date|date:"d/m/Y" }} · {{ issue.responsible }}{% if issue.reference %} · {{ issue.reference }}{% endif %}</p>
+  <p class="actions">
+    <a href="{{ issues_url }}">Voltar às saídas</a>
+    {% if issue.source_history %}
+      <a href="{{ measurement_url }}">Vínculos da medição</a>
+    {% endif %}
+  </p>
+  {% if issue.confirmed_at %}
+    <h2>Saída confirmada</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Material</th><th>Entregue</th><th>Pendente</th><th>Vinculado</th><th>Devolvido</th><th>Devolução</th></tr></thead>
+        <tbody>
+          {% for row in rows %}
+            <tr>
+              <td>{{ row.item.material }} ({{ row.item.unit.code }})</td>
+              <td>{{ row.item.quantity }}</td><td>{{ row.item.pending_quantity }}</td>
+              <td>{{ row.allocated }}</td><td>{{ row.returned }}</td>
+              <td>
+                {% if row.return_form %}
+                  <details>
+                    <summary>Registrar devolução</summary>
+                    <p>Disponível para devolução: {{ row.available }} {{ row.item.unit.code }}</p>
+                    <form method="post">
+                      {% csrf_token %}
+                      <input type="hidden" name="item" value="{{ row.item.pk }}">
+                      {{ row.return_form.as_p }}
+                      <button name="action" value="return">Confirmar devolução</button>
+                    </form>
+                  </details>
+                {% else %}—{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <h2>Conferir quantidades</h2>
+    <p>Informe o que foi entregue em cada item. A diferença fica registrada como pendente.</p>
+    <form method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button class="button primary" name="action" value="confirm">Confirmar saída{% if issue.source_history %} e vincular à medição{% endif %}</button>
+    </form>
+  {% endif %}
+{% endblock %}

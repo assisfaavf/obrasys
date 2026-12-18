@@ -1,0 +1,17 @@
+{% extends "billing/base.html" %}
+{% block title %}Saldo por almoxarifado · {{ project }}{% endblock %}
+{% block content %}
+  <h1 id="saldo-por-almoxarifado">Saldo por almoxarifado</h1>
+  <p>{{ project }} · <a href="{% url 'stock:project_stock' project.pk %}">Voltar ao estoque da obra</a></p>
+  <form method="get" class="actions" aria-label="Filtros de saldo">
+    <div>{{ filter_form.stock_location.as_field_group }}</div>
+    <div>{{ filter_form.material_name.as_field_group }}</div>
+    <button class="button primary" type="submit">Filtrar</button>
+    {% if has_filters or filter_form.errors %}
+      <a href="{% url 'stock:project_stock_balances' project.pk %}">Limpar filtros</a>
+    {% endif %}
+  </form>
+  {% if not filter_form.errors %}
+    {% include "stock/project/_warehouse_balances.html" with rows=balances has_page_heading=True has_filters=has_filters only %}
+  {% endif %}
+{% endblock %}

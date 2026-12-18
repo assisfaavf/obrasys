@@ -29,6 +29,7 @@
 
   <div class="actions">
     <a href="{% url 'billing:project_detail' period.project.id %}">Voltar para obra</a>
+    <a href="{% url 'stock:project_stock' period.project_id %}">Estoque da obra</a>
     {% if boletim_template_available %}
       <a href="{% url 'billing:measurement_export_xlsx' period.id %}">Gerar Boletim Excel</a>
     {% else %}
@@ -40,6 +41,9 @@
       <span class="errors">{{ sienge_template_error }}</span>
     {% endif %}
   </div>
+  {% if stock_pending_count %}
+    <p>{{ stock_pending_count }} item(ns) com pendência de integração. <a href="{% url 'stock:project_stock' period.project_id %}">Ver pendências no estoque da obra</a>.</p>
+  {% endif %}
 
   <div class="card">
     <h2>Workflow administrativo</h2>

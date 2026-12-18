@@ -75,6 +75,10 @@ button:disabled { cursor: default; opacity: 0.65; }
 .messages .error { background: #ffebee; border-color: #9b262d; }
 
 .table-scroll { overflow-x: auto; }
+.page [data-material-query]:not([hidden]) { display: block; margin-block: 0.25rem; min-width: min(100%, 18rem); }
+#stock-movement-form > div, .stock-movement-destination { margin-bottom: 1rem; }
+.stock-movement-destination > div + div { margin-top: 1rem; }
+#stock-movement-form label { display: block; margin-bottom: 0.25rem; }
 table { width: 100%; margin: 0.75rem 0 1.5rem; border-collapse: collapse; background: var(--paper); }
 th, td { padding: 0.62rem 0.7rem; border: 1px solid var(--line); vertical-align: top; }
 th { text-align: left; background: #eaf0ed; font-weight: 650; }

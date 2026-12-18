@@ -1,0 +1,90 @@
+{% extends "billing/base.html" %}
+{% load static stock_format %}
+
+{% block title %}Recebimento #{{ receipt.pk }} | Obrasys{% endblock %}
+
+{% block content %}
+  <h1>{% if receipt.confirmed_at %}Recebimento confirmado{% else %}Conferir recebimento{% endif %}</h1>
+  <div class="actions">
+    <a href="{{ receipts_url }}">Voltar aos recebimentos</a>
+    {% if receipt.has_original_xml %}<a href="{{ xml_url }}">Baixar XML original</a>{% endif %}
+  </div>
+  <dl>
+    <dt>Origem</dt><dd>{{ receipt.source }}</dd>
+    {% if receipt.confirmed_at and not multiple_destinations %}<dt>Destino</dt><dd>{{ receipt.destination }}</dd>{% endif %}
+    <dt>Data do recebimento</dt><dd>{{ receipt.received_on|date:"d/m/Y" }}</dd>
+    {% if receipt.access_key %}
+      <dt>NF-e {{ receipt.invoice_number }}</dt><dd>{{ receipt.access_key }}</dd>
+      <dt>Emiss&atilde;o</dt><dd>{{ receipt.issued_on|date:"d/m/Y" }}</dd>
+      {% if not receipt.has_original_xml %}<dt>Fonte dos dados</dt><dd>Planilha de NF-e, sem XML original anexado.</dd>{% endif %}
+    {% else %}
+      <dt>Motivo da entrada sem nota</dt><dd>{{ receipt.reason }}</dd>
+    {% endif %}
+  </dl>
+  {% if receipt.confirmed_at %}
+    <p>Confirmado em {{ receipt.confirmed_at|date:"d/m/Y H:i" }}{% if receipt.confirmed_by %} por {{ receipt.confirmed_by }}{% endif %}.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Item de origem</th><th>Quantidade original</th><th>Material do estoque</th>{% if multiple_destinations %}<th>Almoxarifado</th>{% endif %}<th>Quantidade lan&ccedil;ada</th><th>Motivo do ajuste</th></tr></thead>
+        <tbody>
+          {% for item in items %}
+            <tr>
+              <td>{{ item.number }}. {{ item.description }}</td>
+              <td>{{ item.original_quantity|quantity_for_unit:item.original_unit }} {{ item.original_unit }}</td>
+              <td>{{ item.material }}
+                {% if item.material.item_type %} · {{ item.material.item_type }}{% endif %}
+                {% if item.material.category %} · {{ item.material.category }}{% endif %}
+                {% if item.material.brand %} · {{ item.material.brand }}{% endif %}
+              </td>
+              {% if multiple_destinations %}<td>{{ item.movement.location.name }}</td>{% endif %}
+              <td>{{ item.confirmed_quantity|quantity_for_unit:item.confirmed_unit }} {{ item.confirmed_unit }}</td>
+              <td>
+                {% if item.applied_conversion_id %}Fator cadastrado: {{ item.conversion_factor }}. {% endif %}
+                {% if item.learned_from_id %}
+                  Fator do histórico: {{ item.conversion_factor }}.
+                  <a href="{% if project_id %}{% url 'stock:project_receipt_review' project_id item.learned_from.receipt_id %}{% else %}{% url 'stock:receipt_review' item.learned_from.receipt_id %}{% endif %}">NF-e {{ item.learned_from.receipt.invoice_number }}, item {{ item.learned_from.number }}</a>.
+                {% endif %}
+                {{ item.review_note|default:"-" }}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p>Com a quantidade e o fator em branco, o sistema usa a conversão exibida quando houver um fator, ou mantém a quantidade na mesma unidade.
+       Para substituir a regra ou converter manualmente, preencha a quantidade final ou o fator e justifique.</p>
+    {{ conversions|json_script:"receipt-conversions" }}
+    {{ historical_conversions|json_script:"receipt-historical-conversions" }}
+    <form method="post" data-receipt-catalog="{{ catalog_url }}" data-destination-id="id_destination">
+      {% csrf_token %}
+      {{ destination_form.as_p }}
+      <p data-catalog-status role="status"></p>
+      {% for form in forms %}
+        <fieldset class="card" data-receipt-item="{{ form.item.pk }}" data-source-unit="{{ form.source_unit }}">
+          <legend>Item {{ form.item.number }}: {{ form.item.description }}</legend>
+          <p>{{ form.item.original_quantity|quantity_for_unit:form.item.original_unit }} {{ form.item.original_unit }}
+            {% if form.item.supplier_code %} · C&oacute;digo do fornecedor: {{ form.item.supplier_code }}{% endif %}
+          </p>
+          {% if form.item_destination %}
+            <div data-receipt-item-destination>{{ form.item_destination.as_field_group }}</div>
+          {% endif %}
+          {% include "stock/receiving/material_fields.html" with material_form=form %}
+          {{ form.conversion_token }}
+          {{ form.conversion_token.errors }}
+          <p data-conversion-description aria-live="polite"{% if not form.conversion %} hidden{% endif %}>
+            {{ form.conversion.description }}
+          </p>
+          {{ form.quantity.as_field_group }}
+          {{ form.factor.as_field_group }}
+          {{ form.reason.as_field_group }}
+        </fieldset>
+      {% endfor %}
+      <button type="submit" class="button primary">Confirmar e atualizar estoque</button>
+    </form>
+    <script src="{% static 'stock/receiving_material_search.js' %}" defer></script>
+    {% if destination_form.split_destinations %}
+      <script src="{% static 'stock/receipt_item_destinations.js' %}" defer></script>
+    {% endif %}
+  {% endif %}
+{% endblock %}

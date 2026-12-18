@@ -6,6 +6,7 @@
   <h1>Relatorios de estoque</h1>
 
   <div class="actions">
+    <a href="{% url 'billing:project_list' %}">Estoque por obra</a>
     <a href="{% url 'stock:report_by_location' %}">Saldo por local</a>
     <a href="{% url 'stock:report_by_material' %}">Saldo por material</a>
     <a href="{% url 'stock:report_matrix' %}">Matriz de saldos</a>

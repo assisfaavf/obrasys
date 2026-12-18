@@ -105,6 +105,13 @@ def transition_measurement_status(period, to_status: str, user=None, note: str |
 
         reverse_measurement_stock_consumption(locked_period, user=user)
 
+    if to_status == WorkflowStatus.CANCELLED:
+        from stock.measurement_posting import reverse_measurement_postings
+        from stock.models import MeasurementStockPosting, StockIssueAllocation
+
+        reverse_measurement_postings(MeasurementStockPosting.objects.filter(line__period=locked_period), user=user)
+        StockIssueAllocation.objects.filter(history__line__period=locked_period).delete()
+
     MeasurementWorkflowHistory.objects.create(
         period=locked_period,
         from_status=from_status,

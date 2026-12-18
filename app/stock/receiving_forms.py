@@ -1,0 +1,177 @@
+from decimal import Decimal
+
+from django import forms
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+
+from catalog.models import Unit
+from stock.models import Material, StockLocation
+from stock.purchase_import import normalize_description
+from stock.receiving import MAX_XML_BYTES, NEW_MATERIAL_ATTRIBUTES, destination_materials, parse_invoice, resolve_quantity
+
+
+class MaterialChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, material):
+        details = [material.unit.code, material.item_type, material.category, material.brand]
+        return f"{material.code} - {material.name} ({' · '.join(filter(None, details))})"
+
+
+class SearchableMaterialSelect(forms.Select):
+    template_name = "stock/receiving/material_select.html"
+
+
+def material_field():
+    return MaterialChoiceField(
+        queryset=Material.objects.none(), required=False, label="Material do estoque",
+        widget=SearchableMaterialSelect,
+        error_messages={"invalid_choice": "Selecione um material do catalogo do destino."},
+    )
+
+
+class ReceiptDestinationForm(forms.Form):
+    destination = forms.ModelChoiceField(
+        queryset=StockLocation.objects.filter(is_active=True).select_related("project"),
+        label="Local de destino",
+    )
+
+
+class ReceiptReviewDestinationForm(ReceiptDestinationForm):
+    split_destinations = forms.BooleanField(
+        label="Distribuir entre almoxarifados", required=False,
+        help_text="Escolha por item quais materiais vão para outro almoxarifado da obra.",
+    )
+
+    def __init__(self, *args, allow_split=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if allow_split:
+            self.fields["destination"].label = "Almoxarifado padrão"
+        else:
+            self.fields.pop("split_destinations")
+
+
+class ReceiptForm(ReceiptDestinationForm):
+    received_on = forms.DateField(
+        label="Data do recebimento", initial=timezone.localdate,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+    )
+
+
+class InvoiceReceiptForm(ReceiptForm):
+    xml = forms.FileField(label="XML da NF-e", widget=forms.ClearableFileInput(attrs={"accept": ".xml"}))
+
+    def clean_xml(self):
+        file = self.cleaned_data["xml"]
+        if file.size > MAX_XML_BYTES:
+            raise ValidationError("O XML deve ter no maximo 2 MB.")
+        return parse_invoice(file.read(MAX_XML_BYTES + 1))
+
+
+class ManualReceiptForm(ReceiptForm):
+    request_id = forms.UUIDField(widget=forms.HiddenInput)
+    source = forms.CharField(label="Origem do material", max_length=255)
+    reason = forms.CharField(label="Motivo da entrada sem nota", max_length=255)
+
+
+class ReceiptMaterialForm(forms.Form):
+    material = material_field()
+    new_material_name = forms.CharField(label="Descricao do novo material", max_length=255, required=False)
+    new_material_unit = forms.ModelChoiceField(queryset=Unit.objects.order_by("code"),
+                                               label="Unidade de estoque", required=False)
+    new_material_item_type = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["item_type"], max_length=120, required=False)
+    new_material_category = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["category"], max_length=120, required=False)
+    new_material_brand = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["brand"], max_length=120, required=False)
+
+    def __init__(self, *args, destination=None, can_add_material=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.can_add_material = can_add_material
+        self.fields["material"].queryset = destination_materials(destination).select_related("unit").order_by("name", "pk")
+        if not can_add_material:
+            for name, field in self.fields.items():
+                if name.startswith("new_material_"):
+                    field.widget = forms.HiddenInput()
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.errors:
+            return cleaned
+        material, name, unit = (cleaned[key] for key in ("material", "new_material_name", "new_material_unit"))
+        attributes = {key: cleaned[f"new_material_{key}"] for key in NEW_MATERIAL_ATTRIBUTES if cleaned[f"new_material_{key}"]}
+        cleaned["new_material_attributes"] = attributes
+        if material and (name or unit or attributes):
+            raise ValidationError("Escolha um material existente ou preencha o novo cadastro, nao os dois.")
+        if not material:
+            if (name or unit or attributes) and not self.can_add_material:
+                raise ValidationError("Voce nao tem permissao para cadastrar materiais.")
+            if not name or not unit:
+                raise ValidationError("Selecione um material ou informe a descricao e a unidade do novo cadastro.")
+        return cleaned
+
+
+class ManualItemForm(ReceiptMaterialForm):
+    original_unit = forms.CharField(label="Unidade recebida", max_length=40)
+    original_quantity = forms.DecimalField(
+        label="Quantidade recebida", min_value=Decimal("0.0001"), max_digits=19, decimal_places=4,
+    )
+
+
+class BaseManualItemFormSet(forms.BaseFormSet):
+    def clean(self):
+        super().clean()
+        if not any(form.has_changed() for form in self.forms):
+            raise ValidationError("Informe pelo menos um material.")
+
+
+ManualItemFormSet = forms.formset_factory(
+    ManualItemForm, formset=BaseManualItemFormSet, extra=1, max_num=50, validate_max=True, absolute_max=50,
+)
+
+
+class ReceiptReviewForm(ReceiptMaterialForm):
+    item_destination = forms.ModelChoiceField(
+        queryset=StockLocation.objects.none(), label="Almoxarifado do item", required=False,
+        empty_label="Usar almoxarifado padrão",
+        error_messages={"invalid_choice": "Selecione um almoxarifado ativo desta obra."},
+    )
+    conversion_token = forms.CharField(
+        required=False, max_length=80, widget=forms.HiddenInput(attrs={"data-conversion-token": ""}),
+    )
+    quantity = forms.DecimalField(
+        label="Quantidade conferida", required=False, min_value=Decimal("0.001"), max_digits=14, decimal_places=3,
+    )
+    factor = forms.DecimalField(
+        label="Fator de conversao", required=False, min_value=Decimal("0.00000001"), max_digits=16, decimal_places=8,
+    )
+    reason = forms.CharField(label="Motivo do ajuste", required=False, max_length=255)
+
+    def __init__(self, *args, item, suggested_material_id=None, conversions=None, historical_conversions=None,
+                 item_destinations=None, split_destinations=False, **kwargs):
+        initial = {"material": suggested_material_id}
+        if item.new_material_unit_id and kwargs.get("can_add_material"):
+            initial.update(new_material_name=item.description, new_material_unit=item.new_material_unit_id)
+            initial.update({f"new_material_{key}": value for key, value in item.new_material_attributes.items()})
+        super().__init__(
+            *args, prefix=f"item-{item.pk}", initial=initial, **kwargs,
+        )
+        if item_destinations is None:
+            self.fields.pop("item_destination")
+        else:
+            self.fields["item_destination"].queryset = item_destinations
+            self.fields["item_destination"].disabled = self.is_bound and not split_destinations
+        self.item = item
+        self.source_unit = normalize_description(item.original_unit)
+        selected = self["material"].value()
+        self.conversion = (conversions or {}).get(str(selected), {}).get(self.source_unit)
+        if not self.conversion:
+            self.conversion = (historical_conversions or {}).get(str(selected))
+        if self.conversion and self.conversion["token"]:
+            self.initial["conversion_token"] = self.conversion["token"]
+
+    def clean(self):
+        cleaned = super().clean()
+        if not self.errors:
+            material = cleaned["material"] or Material(unit=cleaned["new_material_unit"])
+            resolve_quantity(
+                self.item, material, cleaned["quantity"], cleaned["factor"], cleaned["reason"],
+                cleaned["conversion_token"],
+            )
+        return cleaned
