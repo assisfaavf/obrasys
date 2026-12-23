@@ -624,9 +624,10 @@ class StockReceiptItem(models.Model):
 class StockIssue(models.Model):
     request_id = models.UUIDField(unique=True, editable=False)
     location = models.ForeignKey(StockLocation, on_delete=models.PROTECT, related_name="application_issues")
-    project_location = models.ForeignKey("core.ProjectLocation", on_delete=models.PROTECT)
+    project_location = models.ForeignKey("core.ProjectLocation", on_delete=models.PROTECT, null=True, blank=True)
     environment = models.ForeignKey("billing.PredefinedEnvironment", on_delete=models.PROTECT, null=True, blank=True)
-    discipline = models.ForeignKey("catalog.Discipline", on_delete=models.PROTECT)
+    discipline = models.ForeignKey("catalog.Discipline", on_delete=models.PROTECT, null=True, blank=True)
+    is_withdrawal = models.BooleanField(default=False)
     application_date = models.DateField()
     responsible = models.CharField(max_length=150)
     reference = models.CharField(max_length=150, blank=True)
@@ -649,6 +650,8 @@ class StockIssue(models.Model):
 
     def clean(self):
         super().clean()
+        if not self.is_withdrawal and not (self.project_location_id and self.discipline_id):
+            raise ValidationError("Informe o local de aplicação e a disciplina da saída.")
         if self.location_id and self.project_location_id and self.project_location.project_id != self.location.project_id:
             raise ValidationError("O apartamento ou a área comum deve pertencer à obra do almoxarifado.")
         if self.location_id and self.environment_id and self.environment.project_id != self.location.project_id:
@@ -680,6 +683,7 @@ class StockIssueItem(models.Model):
 
 
 class StockIssueAllocation(models.Model):
+    request_id = models.UUIDField(unique=True, null=True, blank=True, editable=False)
     item = models.ForeignKey(StockIssueItem, on_delete=models.PROTECT, related_name="allocations")
     history = models.ForeignKey("billing.MeasurementLineHistory", on_delete=models.CASCADE, related_name="stock_allocations")
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
@@ -706,6 +710,21 @@ class ProjectStockSettings(models.Model):
     project = models.OneToOneField("core.Project", on_delete=models.CASCADE, related_name="inventory_settings")
     warehouse = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
     enabled_at = models.DateTimeField(auto_now_add=True)
+
+
+class MaterialMeasurementWarehouse(models.Model):
+    material = models.OneToOneField(Material, on_delete=models.CASCADE, related_name="measurement_warehouse")
+    warehouse = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
+
+    def clean(self):
+        super().clean()
+        if not self.material_id or not self.warehouse_id:
+            return
+        if (
+            not self.material.project_id or self.warehouse.project_id != self.material.project_id
+            or self.warehouse.location_type != StockLocationType.PROJECT or not self.warehouse.is_active
+        ):
+            raise ValidationError({"warehouse": "Selecione um almoxarifado ativo da obra do material."})
 
 
 class MeasurementStockAction(models.TextChoices):

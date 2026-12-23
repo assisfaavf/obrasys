@@ -15,7 +15,7 @@ from catalog.models import BudgetItem
 from core.models import Project
 from stock.measurement_posting import synchronize_measurement_stock
 from stock.models import (
-    Material, MeasurementStockPosting, MeasurementStockRule, ProjectStockSettings, StockLocation,
+    Material, MaterialMeasurementWarehouse, MeasurementStockPosting, MeasurementStockRule, ProjectStockSettings, StockLocation,
     StockLocationType, StockMovement, StockMovementType,
 )
 from stock.services import register_stock_movement
@@ -111,7 +111,7 @@ class MovementForm(forms.Form):
 
 
 class WarehouseForm(forms.Form):
-    warehouse = forms.ModelChoiceField(label="Almoxarifado para as medições", queryset=StockLocation.objects.none())
+    warehouse = forms.ModelChoiceField(label="Almoxarifado padrão para obra com um único local", queryset=StockLocation.objects.none())
 
     def __init__(self, *args, project, **kwargs):
         super().__init__(*args, **kwargs)
@@ -128,6 +128,17 @@ class RuleForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["item"].queryset = BudgetItem.objects.filter(project=project, is_active=True)
         self.fields["material"].queryset = Material.objects.filter(project=project, is_active=True)
+
+
+class MaterialWarehouseForm(forms.Form):
+    material = forms.ModelChoiceField(label="Material", queryset=Material.objects.none())
+    warehouse = forms.ModelChoiceField(label="Almoxarifado da medição", queryset=StockLocation.objects.none())
+
+    def __init__(self, *args, project, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["material"].queryset = Material.objects.filter(project=project, is_active=True).order_by("name")
+        self.fields["warehouse"].queryset = warehouses(project).order_by("name")
+
 
 @transaction.atomic
 def _manual_movement(project, values, user):
@@ -163,7 +174,7 @@ def project_stock_view(request, project_id):
     can_move = request.user.has_perm("stock.add_stockmovement")
     can_configure = request.user.has_perm("stock.change_stocklocation")
     if (action in {"movement", "retry"} and not can_move) or (
-        action in {"warehouse", "rule"} and not can_configure
+        action in {"warehouse", "rule", "material_warehouse"} and not can_configure
     ):
         raise PermissionDenied()
     movement = MovementForm(request.POST if action == "movement" else None, prefix="movement", project=project)
@@ -176,6 +187,9 @@ def project_stock_view(request, project_id):
         if action == "rule" and request.POST.get("rule-item", "").isdecimal() else None
     )
     rule = RuleForm(request.POST if action == "rule" else None, prefix="rule", project=project, instance=selected_rule)
+    material_warehouse = MaterialWarehouseForm(
+        request.POST if action == "material_warehouse" else None, prefix="material_warehouse", project=project,
+    )
     if action == "movement" and movement.is_valid():
         try:
             _manual_movement(project, movement.cleaned_data, request.user)
@@ -195,6 +209,13 @@ def project_stock_view(request, project_id):
     if action == "rule" and rule.is_valid():
         rule.save()
         messages.success(request, "Regra de estoque salva.")
+        return redirect("stock:project_stock", project_id=project.pk)
+    if action == "material_warehouse" and material_warehouse.is_valid():
+        MaterialMeasurementWarehouse.objects.update_or_create(
+            material=material_warehouse.cleaned_data["material"],
+            defaults={"warehouse": material_warehouse.cleaned_data["warehouse"]},
+        )
+        messages.success(request, "Almoxarifado do material salvo.")
         return redirect("stock:project_stock", project_id=project.pk)
 
     pending = MeasurementStockPosting.objects.filter(line__period__project=project).exclude(
@@ -216,6 +237,10 @@ def project_stock_view(request, project_id):
     return render(request, "stock/project/home.html", {
         "project": project, "configuration": configuration, "movement_form": movement, "warehouse_form": warehouse,
         "rule_form": rule, "pending": pending, "can_move": can_move, "can_configure": can_configure,
+        "material_warehouse_form": material_warehouse,
+        "material_warehouses": MaterialMeasurementWarehouse.objects.filter(
+            material__project=project, material__is_active=True,
+        ).select_related("material", "warehouse").order_by("material__name"),
         "balances": _project_balance_rows(project),
         "rules": MeasurementStockRule.objects.filter(item__project=project).select_related("item", "material"),
         "periods": project.measurement_periods.order_by("-number")[:30],

@@ -4,6 +4,7 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Exists, OuterRef
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
@@ -11,13 +12,13 @@ from billing.models import MeasurementLineHistory, MeasurementPeriod, WorkflowSt
 from core.models import Project
 from stock.issue_forms import (
     IssueAllocationForm, IssueConfirmationForm, IssueFromMeasurementForm, IssueHeaderForm, IssueItemFormSet,
-    IssueReturnForm, compatible_issue_items, legacy_issue_movements,
+    IssueReturnForm, WithdrawalApplicationForm, available_issue_items, compatible_issue_items, legacy_issue_movements,
 )
 from stock.issues import (
-    adopt_legacy_issue, allocate_issue_item, confirm_issue, create_issue, issue_item_totals, issue_locations,
+    adopt_legacy_issue, allocate_issue_item, confirm_issue, create_issue, issue_item_totals, issue_locations, measure_withdrawal_item,
     return_issue_item, unlink_issue_allocation,
 )
-from stock.models import ProjectStockSettings, StockIssue, StockIssueAllocation
+from stock.models import MeasurementStockPosting, ProjectStockSettings, StockIssue, StockIssueAllocation
 from stock.project_routes import stock_url
 
 
@@ -25,13 +26,20 @@ from stock.project_routes import stock_url
 @permission_required("stock.add_stockmovement", raise_exception=True)
 def issues_view(request, project_id=None):
     project = get_object_or_404(Project, pk=project_id) if project_id is not None else None
-    locations = issue_locations().select_related("project")
-    issues = StockIssue.objects.select_related("location__project", "project_location", "discipline")
+    withdrawal = project is not None and request.GET.get("retirada") == "1"
+    pending_only = withdrawal and request.GET.get("status") == "pendente"
+    locations = issue_locations(withdrawal=withdrawal).select_related("project")
+    issues = StockIssue.objects.filter(is_withdrawal=withdrawal).select_related("location__project", "project_location", "discipline")
     if project:
         locations = locations.filter(project=project)
         issues = issues.filter(location__project=project)
+    if withdrawal:
+        issues = issues.annotate(awaiting_application=Exists(available_issue_items(project).filter(issue_id=OuterRef("pk"))))
+        if pending_only:
+            issues = issues.filter(awaiting_application=True)
     return render(request, "stock/issues/index.html", {
         "locations": locations, "issues": issues[:100], "project_id": project_id,
+        "withdrawal": withdrawal, "pending_only": pending_only,
     })
 
 
@@ -39,12 +47,13 @@ def issues_view(request, project_id=None):
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def issue_create_view(request, location_id, project_id=None):
-    locations = issue_locations().select_related("project")
+    withdrawal = project_id is not None and request.GET.get("retirada") == "1"
+    locations = issue_locations(withdrawal=withdrawal).select_related("project")
     if project_id is not None:
         locations = locations.filter(project_id=project_id)
     location = get_object_or_404(locations, pk=location_id)
     history = None
-    if "history" in request.GET:
+    if "history" in request.GET and not withdrawal:
         if not request.user.has_perm("billing.change_measurementperiod"):
             raise PermissionDenied()
         history_id = request.GET["history"]
@@ -56,7 +65,7 @@ def issue_create_view(request, location_id, project_id=None):
             is_generated_additional_entry=False,
         )
     data = request.POST if request.method == "POST" else None
-    header = IssueHeaderForm(data, location=location, user=request.user, history=history, request_id=uuid4())
+    header = IssueHeaderForm(data, location=location, user=request.user, history=history, request_id=uuid4(), withdrawal=withdrawal)
     formset = IssueItemFormSet(data, form_kwargs={"location": location})
     if header.is_valid() and formset.is_valid():
         details = header.cleaned_data.copy()
@@ -64,7 +73,7 @@ def issue_create_view(request, location_id, project_id=None):
         lines = [(row["material"], row["requested_quantity"]) for row in formset.cleaned_data if row]
         try:
             issue = create_issue(request_id=request_id, location=location, header=details, lines=lines,
-                                 user=request.user, history_id=history.pk if history else None)
+                                 user=request.user, history_id=history.pk if history else None, withdrawal=withdrawal)
         except ValidationError as exc:
             header.add_error(None, exc)
         else:
@@ -72,7 +81,8 @@ def issue_create_view(request, location_id, project_id=None):
     return render(request, "stock/issues/create.html", {
         "header": header, "formset": formset, "location": location, "history": history,
         "existing_items": compatible_issue_items(history)[:20] if history else (),
-        "issues_url": stock_url(project_id, "issues"),
+        "issues_url": stock_url(project_id, "issues") + ("?retirada=1" if withdrawal else ""),
+        "withdrawal": withdrawal,
         "measurement_url": stock_url(project_id, "measurement_issues", history.line.period_id) if history else "",
     })
 
@@ -87,6 +97,9 @@ def issue_detail_view(request, issue_id, project_id=None):
     issue = get_object_or_404(issues, pk=issue_id)
     items = list(issue.items.select_related("material", "unit", "movement"))
     action = request.POST.get("action")
+    can_measure = issue.is_withdrawal and issue.confirmed_at and request.user.has_perm("billing.change_measurementperiod")
+    application_form = None
+    applying_item = None
     form = IssueConfirmationForm(request.POST if action == "confirm" else None, issue=issue, items=items)
     if action == "confirm" and issue.confirmed_at:
         return redirect(stock_url(project_id, "issue_detail", issue.pk))
@@ -99,8 +112,22 @@ def issue_detail_view(request, issue_id, project_id=None):
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
-            messages.success(request, "Saída confirmada no estoque.")
+            messages.success(request, "Retirada confirmada no estoque." if issue.is_withdrawal else "Saída confirmada no estoque.")
             return redirect(stock_url(project_id, "issue_detail", issue.pk))
+    if action == "measure":
+        item_id = request.POST.get("item", "")
+        if not can_measure or not item_id.isdecimal():
+            raise PermissionDenied()
+        applying_item = get_object_or_404(issue.items, pk=item_id)
+        application_form = WithdrawalApplicationForm(request.POST, issue=issue, prefix=f"apply-{applying_item.pk}")
+        if application_form.is_valid():
+            try:
+                measure_withdrawal_item(applying_item.pk, user=request.user, **application_form.cleaned_data)
+            except ValidationError as exc:
+                application_form.add_error(None, exc)
+            else:
+                messages.success(request, "Aplicação conferida e vinculada à medição.")
+                return redirect(stock_url(project_id, "issue_detail", issue.pk))
     if action == "return" and issue.confirmed_at:
         item_id = request.POST.get("item", "")
         if not item_id.isdecimal():
@@ -122,12 +149,31 @@ def issue_detail_view(request, issue_id, project_id=None):
     if issue.confirmed_at:
         for item in items:
             returned, allocated, available = issue_item_totals(item)
+            item_application_form = None
+            if applying_item == item:
+                item_application_form = application_form
+            elif can_measure and available > 0:
+                item_application_form = WithdrawalApplicationForm(
+                    issue=issue, prefix=f"apply-{item.pk}", initial={"request_id": uuid4()},
+                )
             rows.append({
                 "item": item, "returned": returned, "allocated": allocated, "available": available,
+                "application_form": item_application_form,
                 "return_form": IssueReturnForm(prefix=f"return-{item.pk}", initial={"request_id": uuid4()}) if available > 0 else None,
             })
+    applications = []
+    if issue.is_withdrawal and request.user.has_perm("billing.change_measurementperiod"):
+        allocations = StockIssueAllocation.objects.filter(item__issue=issue).select_related(
+            "item__material", "item__unit", "history__line__location", "history__line__period",
+        ).order_by("history__application_date", "pk")
+        applications = [
+            (allocation, stock_url(project_id, "measurement_issues", allocation.history.line.period_id))
+            for allocation in allocations
+        ]
     return render(request, "stock/issues/detail.html", {
-        "issue": issue, "rows": rows, "form": form, "issues_url": stock_url(project_id, "issues"),
+        "issue": issue, "rows": rows, "form": form,
+        "applications": applications,
+        "issues_url": stock_url(project_id, "issues") + ("?retirada=1" if issue.is_withdrawal else ""),
         "measurement_url": stock_url(project_id, "measurement_issues", issue.source_history.line.period_id) if issue.source_history else "",
     })
 
@@ -180,10 +226,14 @@ def measurement_issues_view(request, measurement_id, project_id=None):
             messages.success(request, "Vínculo removido.")
         return redirect(stock_url(project_id, "measurement_issues", period.pk))
     allocations = StockIssueAllocation.objects.filter(history__line__period=period).select_related(
-        "item__issue", "item__material", "item__unit", "history__line__location",
+        "item__issue__location", "item__material", "item__unit", "history__line__location",
     )
+    automatic_postings = MeasurementStockPosting.objects.filter(
+        line__period=period, quantity__gt=0,
+    ).select_related("warehouse", "material", "unit").order_by("warehouse__name", "material__name", "pk")
     return render(request, "stock/issues/measurement.html", {
         "period": period, "is_draft": is_draft, "allocations": allocations,
+        "automatic_postings": automatic_postings,
         "create_form": create_form, "link_form": link_form, "legacy_form": legacy_form,
         "show_legacy": legacy_form.is_bound or (is_draft and legacy_issue_movements(period).exists()),
         "project_id": project_id, "automatic": automatic,

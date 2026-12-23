@@ -1,4 +1,5 @@
 {% extends "billing/base.html" %}
+{% load stock_format %}
 {% block title %}Saídas da medição {{ period.number }}{% endblock %}
 {% block content %}
   <h1>Saídas da medição {{ period.number }}</h1>
@@ -6,14 +7,15 @@
   <h2>Aplicações vinculadas</h2>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>Saída</th><th>Material</th><th>Histórico</th><th>Quantidade de estoque</th><th>Quantidade medida</th>{% if is_draft %}<th>Ação</th>{% endif %}</tr></thead>
+      <thead><tr><th>Saída</th><th>Almoxarifado</th><th>Material</th><th>Histórico</th><th>Quantidade de estoque</th><th>Quantidade medida</th>{% if is_draft %}<th>Ação</th>{% endif %}</tr></thead>
       <tbody>
         {% for allocation in allocations %}
           <tr>
             <td><a href="{% if project_id %}{% url 'stock:project_issue_detail' project_id allocation.item.issue_id %}{% else %}{% url 'stock:issue_detail' allocation.item.issue_id %}{% endif %}">#{{ allocation.item.issue_id }}</a></td>
+            <td>{{ allocation.item.issue.location.name }}</td>
             <td>{{ allocation.item.material }}</td>
             <td>{{ allocation.history.application_date|date:"d/m/Y" }} · {{ allocation.history.line.location|default:"Sem local" }}</td>
-            <td>{{ allocation.quantity }} {{ allocation.item.unit.code }}</td><td>{{ allocation.measured_quantity }}</td>
+            <td>{{ allocation.quantity|quantity_for_unit:allocation.item.unit.code }} {{ allocation.item.unit.code }}</td><td>{{ allocation.measured_quantity }}</td>
             {% if is_draft %}
               <td><form method="post">{% csrf_token %}
                 <input name="allocation" type="hidden" value="{{ allocation.pk }}">
@@ -22,11 +24,27 @@
             {% endif %}
           </tr>
         {% empty %}
-          <tr><td colspan="6">Nenhuma aplicação vinculada.</td></tr>
+          <tr><td colspan="{% if is_draft %}7{% else %}6{% endif %}">Nenhuma aplicação vinculada.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% if automatic_postings %}
+    <h2>Movimentações automáticas</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Almoxarifado</th><th>Material</th><th>Movimento</th><th>Quantidade</th></tr></thead>
+        <tbody>
+          {% for posting in automatic_postings %}
+            <tr>
+              <td>{{ posting.warehouse.name }}</td><td>{{ posting.material }}</td><td>{{ posting.get_action_display }}</td>
+              <td>{{ posting.quantity|quantity_for_unit:posting.unit.code }} {{ posting.unit.code }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
   {% if is_draft %}
     <section class="card">
       <h2>Vincular saída existente</h2>

@@ -1,12 +1,12 @@
 from decimal import Decimal
 
 from django import forms
-from django.db.models import F, OuterRef, Subquery, Sum
+from django.db.models import F, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from billing.models import MeasurementLineHistory, PredefinedEnvironment
-from catalog.models import Discipline
+from billing.models import MeasurementLineHistory, MeasurementPeriod, PredefinedEnvironment, WorkflowStatus
+from catalog.models import BudgetItem, Discipline
 from core.models import ProjectLocation
 from stock.issues import issue_locations
 from stock.models import StockIssueAllocation, StockIssueItem, StockIssueReturn, StockMovement, StockMovementType
@@ -29,10 +29,13 @@ class IssueHeaderForm(forms.Form):
     responsible = forms.CharField(label="Responsável", max_length=150)
     reference = forms.CharField(label="Referência da aplicação", max_length=150, required=False)
 
-    def __init__(self, *args, location, user, history=None, request_id, **kwargs):
+    def __init__(self, *args, location, user, history=None, request_id, withdrawal=False, **kwargs):
         initial = {
-            "request_id": request_id, "application_date": timezone.localdate(), "responsible": user.get_full_name() or user.get_username(),
+            "request_id": request_id,
+            "application_date": timezone.localdate(),
         }
+        if not withdrawal:
+            initial["responsible"] = user.get_full_name() or user.get_username()
         if history:
             line = history.line
             initial.update(project_location=line.location, application_date=history.application_date,
@@ -44,6 +47,13 @@ class IssueHeaderForm(forms.Form):
         super().__init__(*args, initial=initial, **kwargs)
         self.fields["project_location"].queryset = ProjectLocation.objects.filter(project=location.project, is_active=True)
         self.fields["environment"].queryset = PredefinedEnvironment.objects.filter(project=location.project, is_active=True)
+        if withdrawal:
+            self.fields["project_location"].required = False
+            self.fields["discipline"].required = False
+            self.fields["application_date"].label = "Data da retirada"
+            self.fields["responsible"].label = "Quem retirou"
+            self.fields["reference"].label = "Referência da retirada"
+            self.fields.pop("environment")
 
 
 class IssueItemForm(forms.Form):
@@ -96,6 +106,30 @@ class IssueReturnForm(forms.Form):
     reason = forms.CharField(label="Motivo da devolução", max_length=255)
 
 
+class WithdrawalApplicationForm(forms.Form):
+    request_id = forms.UUIDField(widget=forms.HiddenInput())
+    period = forms.ModelChoiceField(label="Medição em rascunho", queryset=MeasurementPeriod.objects.none())
+    budget_item = forms.ModelChoiceField(label="Item da EAP", queryset=BudgetItem.objects.none())
+    project_location = forms.ModelChoiceField(label="Apartamento ou área comum", queryset=ProjectLocation.objects.none())
+    application_date = forms.DateField(label="Data da aplicação", widget=forms.DateInput(attrs={"type": "date"}))
+    quantity = quantity_field("Quantidade aplicada")
+    measured_quantity = quantity_field("Quantidade na unidade da medição, se diferente", required=False)
+    reason = forms.CharField(label="Justificativa da correspondência", max_length=255, required=False)
+    excess_justification = forms.CharField(label="Justificativa de excedente", required=False)
+
+    def __init__(self, *args, issue, **kwargs):
+        super().__init__(*args, **kwargs)
+        project_id = issue.location.project_id
+        periods = MeasurementPeriod.objects.filter(project_id=project_id)
+        if not self.is_bound:
+            periods = periods.filter(workflow_status=WorkflowStatus.DRAFT)
+        self.fields["period"].queryset = periods
+        self.fields["budget_item"].queryset = BudgetItem.objects.filter(project_id=project_id, is_active=True)
+        self.fields["project_location"].queryset = ProjectLocation.objects.filter(project_id=project_id, is_active=True)
+        self.initial.setdefault("project_location", issue.project_location_id)
+        self.initial.setdefault("application_date", timezone.localdate())
+
+
 class HistoryChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, history):
         line = history.line
@@ -142,9 +176,9 @@ def compatible_issue_items(history):
     line = history.line
     items = available_issue_items(line.period.project)
     if line.location_id:
-        items = items.filter(issue__project_location_id=line.location_id)
+        items = items.filter(Q(issue__project_location_id=line.location_id) | Q(issue__is_withdrawal=True, issue__project_location__isnull=True))
     if line.item_id and line.item.discipline_id:
-        items = items.filter(issue__discipline_id=line.item.discipline_id)
+        items = items.filter(Q(issue__discipline_id=line.item.discipline_id) | Q(issue__is_withdrawal=True, issue__discipline__isnull=True))
     return items
 
 
