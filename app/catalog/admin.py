@@ -57,9 +57,10 @@ class BudgetItemAdmin(admin.ModelAdmin):
         "discipline",
         "unit",
         "qty_contracted",
+        "is_supply",
         "is_active",
     )
-    list_filter = ("project", "discipline", "is_active", "unit")
+    list_filter = ("project", "discipline", "is_supply", "is_active", "unit")
     search_fields = ("project__name", "eap_code", "description")
     ordering = ("project", "eap_code")
     inlines = (BudgetItemAdditionalMaterialInline,)

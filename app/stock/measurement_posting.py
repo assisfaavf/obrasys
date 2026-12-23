@@ -21,8 +21,14 @@ def _selection(line):
     unit = item.unit if item else line.extra_unit
     material_query = Material.objects.filter(project_id=line.period.project_id, is_active=True).select_related("unit")
     if item:
+        material_query = material_query.filter(is_supply=item.is_supply)
+    else:
+        material_query = material_query.filter(is_supply=False)
+    if item:
         rule = MeasurementStockRule.objects.filter(item=item).select_related("material__unit").first()
         if rule:
+            if item.is_supply and rule.action != MeasurementStockAction.CONSUME:
+                return None, "", Decimal("0"), "A regra do insumo medido deve baixar o estoque."
             if rule.action == MeasurementStockAction.IGNORE:
                 return None, rule.action, Decimal("0"), ""
             if not rule.material_id or not material_query.filter(pk=rule.material_id).exists():

@@ -248,6 +248,19 @@ class MeasurementLine(models.Model):
 
         if self.line_kind == MeasurementLineKind.CONTRACTED and not self.item_id:
             raise ValidationError("Linhas CONTRACTED exigem item.")
+        if self.item_id and self.item.is_supply:
+            if self.item.project_id != self.period.project_id:
+                raise ValidationError("Selecione um insumo da EAP desta obra.")
+            if not self.item.discipline_id:
+                raise ValidationError("Informe a disciplina do insumo no item da EAP.")
+            if not self.location_id or self.location.project_id != self.period.project_id:
+                raise ValidationError("Selecione uma localização da obra para o insumo.")
+            if self.application_reference or self.is_generated_additional or self.use_additional_materials:
+                raise ValidationError("Lance o insumo diretamente por disciplina e localização.")
+            from stock.models import ProjectStockSettings
+
+            if not ProjectStockSettings.objects.filter(project_id=self.period.project_id).exists():
+                raise ValidationError("Ative a integração com medições no Estoque da obra para lançar insumos.")
         if (
             self.line_kind == MeasurementLineKind.CONTRACTED
             and self.excess_qty is not None
@@ -373,6 +386,9 @@ class MeasurementLineHistory(models.Model):
 
         if not self.application_date:
             raise ValidationError("application_date e obrigatoria.")
+        if self.line_id and self.line.item_id and self.line.item.is_supply:
+            if self.application_reference or self.additional_materials_quantity or self.is_generated_additional_entry:
+                raise ValidationError("O lançamento de insumo usa a disciplina e a localização da linha medida.")
 
         if self.is_generated_additional_entry and not self.source_item_snapshot:
             raise ValidationError("Entradas geradas exigem source_item_snapshot.")
@@ -507,6 +523,8 @@ class PredefinedEnvironmentMaterial(models.Model):
         if not self.environment_discipline_id or not self.item_id:
             return
 
+        if self.item.is_supply:
+            raise ValidationError("Lance o insumo diretamente por disciplina e localização.")
         project_id = self.environment_discipline.environment.project_id
         if self.item.project_id != project_id:
             raise ValidationError("O material padrao deve pertencer a mesma obra do ambiente.")

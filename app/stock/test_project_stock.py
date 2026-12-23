@@ -91,6 +91,52 @@ class ProjectInventoryTests(TestCase):
         self.assertEqual(self.balance(), 20)
         self.assertFalse(MeasurementStockPosting.objects.exists())
 
+    def test_measured_supply_uses_discipline_and_location_and_debits_only_supply_stock(self):
+        self.enable()
+        office = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="ESC", name="Escritório")
+        area = ProjectLocation.objects.create(project=self.project, code="PR-A", name="Prumada A")
+        supply = Material.objects.create(
+            code="PAL-INS", name=self.material.name, project=self.project, unit=self.unit, is_supply=True,
+        )
+        eap = BudgetItem.objects.create(
+            project=self.project, eap_code="INS.1", description=supply.name, discipline=self.discipline,
+            unit=self.unit, qty_contracted=20, pu_material=Decimal("5"), is_supply=True,
+        )
+        self.seed("20")
+        self.seed("10", material=supply, warehouse=office)
+        url = reverse("billing:measurement_detail", args=[self.period.pk])
+        data = {
+            "action": "add_supply", "supply-item": eap.pk, "supply-qty_period": "4",
+            "supply-application_date": self.date.isoformat(),
+        }
+        invalid = self.client.post(url, data)
+        self.assertIn("location", invalid.context["supply_form"].errors)
+        self.assertFalse(self.period.lines.exists())
+        self.assertEqual(self.balance(material=supply, warehouse=office), 10)
+        data["supply-location"] = area.pk
+        self.assertRedirects(self.client.post(url, data), url)
+        line = self.period.lines.get()
+        self.assertEqual((line.item.discipline, line.location, line.qty_period), (self.discipline, area, 4))
+        self.assertEqual(line.histories.get().application_reference, "")
+        self.assertEqual(self.balance(material=supply, warehouse=office), 6)
+        self.assertEqual(self.balance(), 20)
+        self.assertEqual(StockMovement.objects.get(measurement=self.period).location, office)
+        page = self.client.get(url)
+        self.assertContains(page, "Insumos medidos")
+        self.assertContains(page, "Prumada A")
+        self.assertNotIn(eap, page.context["contracted_form"].fields["item"].queryset)
+        self.assertIn(eap, page.context["supply_form"].fields["item"].queryset)
+        balances_url = reverse("stock:project_stock_balances", args=[self.project.pk])
+        filtered = self.client.get(balances_url, {"stock_location": office.pk, "stock_kind": "supply"})
+        self.assertEqual([(row["material"], row["quantity"]) for row in filtered.context["balances"]], [(supply, 6)])
+        update_history_entry(
+            history=line.histories.get(), quantity_added=Decimal("5"), application_date=self.date, created_by=self.user,
+        )
+        self.assertEqual(self.balance(material=supply, warehouse=office), 5)
+        line.delete()
+        self.assertEqual(self.balance(material=supply, warehouse=office), 10)
+        self.assertEqual(self.balance(), 20)
+
     def test_same_measurement_uses_each_material_warehouse_and_preserves_the_withdrawal(self):
         self.enable()
         office = StockLocation.objects.create(project=self.project, location_type="PROJECT", code="ESC", name="Escritório")

@@ -146,6 +146,7 @@ class Material(models.Model):
     category = models.CharField(max_length=120, blank=True, default="")
     subcategory = models.CharField(max_length=120, blank=True, default="")
     item_type = models.CharField(max_length=120, blank=True, default="")
+    is_supply = models.BooleanField("Insumo", default=False)
     brand = models.CharField(max_length=120, blank=True, default="")
     unit = models.ForeignKey("catalog.Unit", on_delete=models.PROTECT, related_name="stock_materials")
     description = models.TextField(blank=True)
@@ -746,11 +747,15 @@ class MeasurementStockRule(models.Model):
 
     def clean(self):
         super().clean()
+        if self.item_id and self.item.is_supply and self.action != MeasurementStockAction.CONSUME:
+            raise ValidationError({"action": "A regra do insumo medido deve baixar o estoque."})
         if self.action == MeasurementStockAction.IGNORE:
             if self.material_id:
                 raise ValidationError({"material": "Deixe o material vazio para um item sem movimentação."})
         elif self.item_id and (not self.material_id or self.material.project_id != self.item.project_id):
             raise ValidationError({"material": "Selecione um material do catálogo desta obra."})
+        elif self.item_id and self.material_id and self.material.is_supply != self.item.is_supply:
+            raise ValidationError({"material": "O item da EAP e o cadastro de estoque devem ter a mesma classificação de insumo."})
 
 
 class MeasurementStockPosting(models.Model):

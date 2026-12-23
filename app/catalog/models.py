@@ -47,12 +47,27 @@ class BudgetItem(models.Model):
         related_name="budget_items",
     )
     is_active = models.BooleanField(default=True)
+    is_supply = models.BooleanField("Insumo", default=False)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["project", "eap_code"], name="uniq_budget_item_project_eap"),
         ]
         ordering = ["project_id", "eap_code"]
+
+    def clean(self):
+        super().clean()
+        if self.is_supply and not self.discipline_id:
+            raise ValidationError({"discipline": "Informe a disciplina do insumo."})
+        if self.is_supply and self.pk and (
+            self.predefined_environment_materials.exists() or self.additional_materials.exists()
+            or self.used_as_additional_material_in.exists()
+        ):
+            raise ValidationError("Remova o item dos ambientes e materiais adicionais antes de classificá-lo como insumo.")
+        if self.pk and self.measurement_lines.exists():
+            previous = BudgetItem.objects.get(pk=self.pk)
+            if previous.is_supply != self.is_supply or (previous.is_supply and previous.discipline_id != self.discipline_id):
+                raise ValidationError("A classificação e a disciplina de um insumo já medido devem ser preservadas.")
 
     def save(self, *args, **kwargs):
         self.description = strip_manufacturer_hint(self.description)
@@ -94,6 +109,8 @@ class BudgetItemAdditionalMaterial(models.Model):
 
         if not self.parent_item_id or not self.additional_item_id:
             return
+        if self.parent_item.is_supply or self.additional_item.is_supply:
+            raise ValidationError("Lance insumos diretamente na medição por disciplina e localização.")
 
         if self.parent_item_id == self.additional_item_id:
             raise ValidationError("parent_item e additional_item nao podem ser o mesmo item.")
