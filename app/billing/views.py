@@ -23,6 +23,7 @@ from billing.forms import (
     PredefinedEnvironmentForm,
     PredefinedEnvironmentMaterialForm,
     SettlementForm,
+    SupplyLineAddForm,
 )
 from billing.models import (
     MeasurementLine,
@@ -453,6 +454,7 @@ def measurement_detail_view(request, measurement_id: int):
 
     period_form = MeasurementPeriodForm(instance=period, prefix="period")
     contracted_form = ContractedLineAddForm(period=period, prefix="contracted")
+    supply_form = SupplyLineAddForm(period=period, prefix="supply")
     extra_form = ExtraLineForm(period=period, prefix="extra")
     settlement_form = SettlementForm(prefix="settlement")
 
@@ -469,32 +471,36 @@ def measurement_detail_view(request, measurement_id: int):
                 messages.success(request, "Dados da medicao atualizados.")
                 return redirect("billing:measurement_detail", measurement_id=period.id)
 
-        elif action == "add_contracted":
+        elif action in {"add_contracted", "add_supply"}:
             if not is_draft:
                 messages.error(request, "Periodo nao esta em DRAFT.")
                 return redirect("billing:measurement_detail", measurement_id=period.id)
-            contracted_form = ContractedLineAddForm(request.POST, period=period, prefix="contracted")
-            if contracted_form.is_valid():
+            if action == "add_supply":
+                supply_form = line_form = SupplyLineAddForm(request.POST, period=period, prefix="supply")
+            else:
+                contracted_form = line_form = ContractedLineAddForm(request.POST, period=period, prefix="contracted")
+            if line_form.is_valid():
+                data = line_form.cleaned_data
                 try:
                     _, merged = add_or_merge_contracted_line(
                         period=period,
-                        item=contracted_form.cleaned_data["item"],
-                        location=contracted_form.cleaned_data.get("location"),
-                        qty_period=contracted_form.cleaned_data["qty_period"],
-                        application_date=contracted_form.cleaned_data.get("application_date"),
-                        application_reference=contracted_form.cleaned_data.get("application_reference", ""),
-                        note=contracted_form.cleaned_data.get("note", ""),
-                        excess_justification=contracted_form.cleaned_data.get("excess_justification", ""),
-                        use_additional_materials=contracted_form.cleaned_data.get(
-                            "use_additional_materials", False
-                        ),
+                        item=data["item"],
+                        location=data.get("location"),
+                        qty_period=data["qty_period"],
+                        application_date=data.get("application_date"),
+                        application_reference=data.get("application_reference", ""),
+                        note=data.get("note", ""),
+                        excess_justification=data.get("excess_justification", ""),
+                        use_additional_materials=data.get("use_additional_materials", False),
                         created_by=request.user,
                     )
                 except ValidationError as exc:
                     for message in exc.messages:
                         messages.error(request, message)
                 else:
-                    if merged:
+                    if action == "add_supply":
+                        messages.success(request, "Insumo lançado na medição.")
+                    elif merged:
                         messages.success(request, "Quantidade somada a linha existente.")
                     else:
                         messages.success(request, "Linha contratada adicionada.")
@@ -571,7 +577,8 @@ def measurement_detail_view(request, measurement_id: int):
 
     lines = list(
         period.lines.select_related(
-            "item",
+            "item__discipline",
+            "item__unit",
             "location",
             "extra_unit",
         ).order_by("id")
@@ -699,9 +706,13 @@ def measurement_detail_view(request, measurement_id: int):
             "sienge_template_error": sienge_template_error,
             "period_form": period_form,
             "contracted_form": contracted_form,
+            "supply_form": supply_form,
             "extra_form": extra_form,
             "settlement_form": settlement_form,
-            "contracted_line_stats": contracted_line_stats,
+            "line_groups": (
+                ("Linhas contratadas", False, [row for row in contracted_line_stats if not row["line"].item.is_supply]),
+                ("Insumos medidos", True, [row for row in contracted_line_stats if row["line"].item.is_supply]),
+            ),
             "contracted_item_balances": contracted_item_balances,
             "contracted_item_additional_materials": contracted_item_additional_materials,
             "has_active_predefined_environments": has_active_predefined_environments,

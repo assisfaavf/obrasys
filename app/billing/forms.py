@@ -77,14 +77,15 @@ class MeasurementLineForm(forms.ModelForm):
     def __init__(self, *args, period: MeasurementPeriod, **kwargs):
         super().__init__(*args, **kwargs)
         self.period = period
+        is_supply = bool(self.instance.item_id and self.instance.item.is_supply)
         self.fields["item"].queryset = BudgetItem.objects.filter(
-            project=period.project, is_active=True
+            project=period.project, is_active=True, is_supply=is_supply,
         ).order_by("eap_code")
         _apply_measurement_item_select_attrs(self.fields["item"])
         self.fields["location"].queryset = ProjectLocation.objects.filter(
             project=period.project, is_active=True
         ).order_by("order_index", "code")
-        self.fields["location"].required = False
+        self.fields["location"].required = is_supply
         self.fields["excess_justification"].required = False
         self.fields["excess_justification"].label = "Justificativa do excedente"
         self.fields["note"].required = False
@@ -134,6 +135,7 @@ class MeasurementLineForm(forms.ModelForm):
 
 
 class ContractedLineAddForm(forms.ModelForm):
+    supply_items = False
     application_date = forms.DateField(
         required=False,
         label="Data de aplicacao",
@@ -153,7 +155,7 @@ class ContractedLineAddForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.period = period
         self.fields["item"].queryset = BudgetItem.objects.filter(
-            project=period.project, is_active=True
+            project=period.project, is_active=True, is_supply=self.supply_items,
         ).order_by("eap_code")
         _apply_measurement_item_select_attrs(self.fields["item"])
         self.fields["location"].queryset = ProjectLocation.objects.filter(
@@ -204,6 +206,21 @@ class ContractedLineAddForm(forms.ModelForm):
             self.add_error("excess_justification", "Justificativa do excedente e obrigatoria.")
 
         return cleaned_data
+
+
+class SupplyLineAddForm(ContractedLineAddForm):
+    supply_items = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields.pop("use_additional_materials")
+        self.fields.pop("application_reference")
+        self.fields["item"].label = "Insumo da EAP"
+        self.fields["item"].queryset = self.fields["item"].queryset.filter(discipline__isnull=False).select_related("discipline")
+        self.fields["item"].label_from_instance = lambda item: f"{item.discipline} · {item}"
+        self.fields["location"].required = True
+        self.fields["location"].label = "Localização na obra"
+        self.fields["location"].label_from_instance = lambda location: f"{location.code} · {location.name}"
 
 
 class BulkContractedLineCommonForm(forms.Form):
@@ -271,6 +288,7 @@ class BulkContractedLineItemForm(forms.Form):
         self.fields["item"].queryset = BudgetItem.objects.filter(
             project=period.project,
             is_active=True,
+            is_supply=False,
         ).order_by("eap_code")
         _apply_measurement_item_select_attrs(self.fields["item"])
 
@@ -407,6 +425,7 @@ class PredefinedEnvironmentMaterialForm(forms.ModelForm):
             project=environment_discipline.environment.project,
             discipline=environment_discipline.discipline,
             is_active=True,
+            is_supply=False,
         ).order_by("eap_code")
         _apply_measurement_item_select_attrs(self.fields["item"])
         self.fields["item"].label = "Material"
@@ -530,6 +549,8 @@ class ContractedLineEditForm(MeasurementLineForm):
 
     def __init__(self, *args, period: MeasurementPeriod, **kwargs):
         super().__init__(*args, period=period, **kwargs)
+        if self.instance.item_id and self.instance.item.is_supply:
+            self.fields.pop("use_additional_materials")
         if not self.is_bound:
             self.initial["use_additional_materials"] = (
                 (self.instance.additional_materials_base_qty or Decimal("0")) > Decimal("0")
@@ -616,6 +637,9 @@ class MeasurementLineHistoryEditForm(forms.ModelForm):
         self.fields["application_reference"].required = False
         self.fields["application_reference"].label = "Referencia da aplicacao"
         self.fields["note"].required = False
+        if self.instance.line_id and self.instance.line.item_id and self.instance.line.item.is_supply:
+            self.fields.pop("application_reference")
+            self.fields.pop("uses_additional_materials")
         if not self.is_bound:
             self.initial["uses_additional_materials"] = (
                 (self.instance.additional_materials_quantity or Decimal("0")) > Decimal("0")

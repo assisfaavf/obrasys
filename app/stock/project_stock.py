@@ -33,9 +33,9 @@ def warehouses(project):
     return StockLocation.objects.filter(project=project, location_type=StockLocationType.PROJECT, is_active=True)
 
 
-def _project_balance_rows(project, *, stock_location=None, material_name=""):
+def _project_balance_rows(project, *, stock_location=None, material_name="", stock_kind=""):
     return get_stock_by_location_report({
-        "project_id": project.pk, "stock_location": stock_location, "material_name": material_name,
+        "project_id": project.pk, "stock_location": stock_location, "material_name": material_name, "stock_kind": stock_kind,
     })["rows"]
 
 
@@ -48,6 +48,10 @@ class BalanceFilterForm(forms.Form):
     material_name = forms.CharField(
         label="Nome do material", max_length=255, required=False,
         widget=forms.TextInput(attrs={"type": "search"}),
+    )
+    stock_kind = forms.ChoiceField(
+        label="Tipo de item", required=False,
+        choices=[("", "Todos"), ("material", "Materiais"), ("supply", "Insumos")],
     )
 
     def __init__(self, *args, project, **kwargs):
@@ -258,10 +262,11 @@ def project_stock_balances_view(request, project_id):
     if filter_form.is_valid():
         location = filter_form.cleaned_data["stock_location"]
         material_name = filter_form.cleaned_data["material_name"]
+        stock_kind = filter_form.cleaned_data["stock_kind"]
         balances = _project_balance_rows(
-            project, stock_location=location.pk if location else None, material_name=material_name,
+            project, stock_location=location.pk if location else None, material_name=material_name, stock_kind=stock_kind,
         )
-        has_filters = bool(location or material_name)
+        has_filters = bool(location or material_name or stock_kind)
     return render(request, "stock/project/balances.html", {
         "project": project, "balances": balances, "filter_form": filter_form, "has_filters": has_filters,
     })

@@ -36,8 +36,8 @@ from stock.transfer_import import (
 
 @admin.register(Material)
 class MaterialAdmin(admin.ModelAdmin):
-    list_display = ("code", "name", "project", "category", "subcategory", "item_type", "brand", "unit", "is_active", "updated_at")
-    list_filter = ("is_active", "project", "unit", "category", "subcategory", "item_type")
+    list_display = ("code", "name", "project", "category", "subcategory", "item_type", "is_supply", "brand", "unit", "is_active", "updated_at")
+    list_filter = ("is_active", "project", "is_supply", "unit", "category", "subcategory", "item_type")
     list_select_related = ("project", "unit")
     search_fields = ("code", "name", "brand", "category", "subcategory", "item_type", "description")
     ordering = ("code",)

@@ -17,7 +17,7 @@
         {% for row in rows %}
           <tr>
             <td>{{ row.location_name }}</td>
-            <td>{{ row.material_name }}</td>
+            <td>{{ row.material_name }}{% if row.material.is_supply %} · Insumo{% endif %}</td>
             <td>{{ row.quantity|quantity_for_unit:row.unit }}</td>
             <td>{{ row.unit }}</td>
           </tr>

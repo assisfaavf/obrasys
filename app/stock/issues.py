@@ -116,6 +116,8 @@ def _allocate(item, history, quantity, measured_quantity, reason, user, *, reque
         raise ValidationError("Confirme a saída antes de vinculá-la à medição.")
     _validate_history_scope(item.issue, history)
     line = history.line
+    if line.item_id and item.material.is_supply != line.item.is_supply:
+        raise ValidationError("A saída e o item medido devem ter a mesma classificação de insumo.")
     rule = MeasurementStockRule.objects.filter(item_id=line.item_id).first() if line.item_id else None
     if rule and rule.action == MeasurementStockAction.RECEIVE:
         raise ValidationError("O item da medição tem regra de entrada e não pode receber vínculo de saída.")

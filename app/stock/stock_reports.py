@@ -171,6 +171,10 @@ def get_stock_summary_report(filters: dict) -> dict:
 
 def _filtered_materials(filters: dict):
     materials = Material.objects.select_related("unit").filter(is_active=True)
+    if filters.get("stock_kind") == "supply":
+        materials = materials.filter(is_supply=True)
+    elif filters.get("stock_kind") == "material":
+        materials = materials.filter(is_supply=False)
     if filters.get("material"):
         materials = materials.filter(id=filters["material"])
     if filters.get("material_name"):

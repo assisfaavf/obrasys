@@ -1,5 +1,5 @@
 {% extends "billing/base.html" %}
-{% load billing_format %}
+{% load billing_format stock_format %}
 
 {% block title %}Medicao {{ period.number }}{% endblock %}
 
@@ -248,12 +248,14 @@
   {% endif %}
 
   <div class="card">
-    <h2>Linhas contratadas</h2>
+    {% for title, supplies, rows in line_groups %}
+    <h2>{{ title }}</h2>
     <table>
       <thead>
         <tr>
           <th>EAP</th>
           <th>Descricao</th>
+          {% if supplies %}<th>Disciplina</th>{% endif %}
           <th>Local</th>
           <th>Qtd contratada periodo</th>
           <th>Anterior</th>
@@ -265,15 +267,23 @@
         </tr>
       </thead>
       <tbody>
-        {% for row in contracted_line_stats %}
+        {% for row in rows %}
           <tr>
             <td>{{ row.line.item.eap_code }}</td>
             <td>{{ row.line.item.description }}</td>
-            <td>{{ row.line.location.code|default:"-" }}</td>
-            <td>{{ row.effective_qty|br_decimal:2 }}</td>
-            <td>{{ row.previous|br_decimal:2 }}</td>
-            <td>{{ row.accumulated|br_decimal:2 }}</td>
-            <td>{{ row.balance|br_decimal:2 }}</td>
+            {% if supplies %}<td>{{ row.line.item.discipline }}</td>{% endif %}
+            <td>{% if supplies %}{{ row.line.location.name }}{% else %}{{ row.line.location.code|default:"-" }}{% endif %}</td>
+            {% if supplies %}
+              <td>{{ row.effective_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }}</td>
+              <td>{{ row.previous|quantity_for_unit:row.line.item.unit.code }}</td>
+              <td>{{ row.accumulated|quantity_for_unit:row.line.item.unit.code }}</td>
+              <td>{{ row.balance|quantity_for_unit:row.line.item.unit.code }}</td>
+            {% else %}
+              <td>{{ row.effective_qty|br_decimal:2 }}</td>
+              <td>{{ row.previous|br_decimal:2 }}</td>
+              <td>{{ row.accumulated|br_decimal:2 }}</td>
+              <td>{{ row.balance|br_decimal:2 }}</td>
+            {% endif %}
             <td>{{ row.percent|br_decimal:2 }}%</td>
             <td>{{ row.period_value|br_money }}</td>
             <td>
@@ -287,7 +297,7 @@
           </tr>
           {% if row.excess_qty > 0 %}
             <tr>
-              <td colspan="10" class="errors">
+              <td colspan="{% if supplies %}11{% else %}10{% endif %}" class="errors">
                 Excedente detectado: {{ row.excess_qty|br_decimal:2 }} |
                 Total excedente: {{ row.excess_value|br_money }} |
                 Justificativa: {{ row.line.excess_justification|default:"-" }}
@@ -295,10 +305,19 @@
             </tr>
           {% endif %}
         {% empty %}
-          <tr><td colspan="10">Sem linhas contratadas.</td></tr>
+          <tr><td colspan="{% if supplies %}11{% else %}10{% endif %}">{% if supplies %}Nenhum insumo medido.{% else %}Sem linhas contratadas.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
+    {% if supplies and is_draft %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_supply">
+        {{ supply_form.as_p }}
+        <button type="submit">Lançar insumo</button>
+      </form>
+    {% endif %}
+    {% endfor %}
 
     {% if is_draft %}
       <h3>Adicionar linha contratada</h3>

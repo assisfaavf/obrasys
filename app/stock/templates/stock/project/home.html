@@ -6,6 +6,7 @@
   <p>{{ project }} · <a href="{% url 'billing:project_detail' project.pk %}">Voltar à obra</a></p>
   <nav class="actions" aria-label="Estoque">
     <a class="button" href="{% url 'stock:project_stock_balances' project.pk %}">Saldo por almoxarifado</a>
+    <a class="button" href="{% url 'stock:project_stock_balances' project.pk %}?stock_kind=supply">Saldo de insumos</a>
     <a class="button" href="{% url 'stock:project_stock_report' project.pk %}">Relatório de Estoque</a>
     {% if can_move %}
       <a href="{% url 'stock:project_receipts' project.pk %}">Recebimentos e NF-e</a>
