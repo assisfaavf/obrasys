@@ -1,9 +1,7 @@
-from collections import OrderedDict
-from decimal import Decimal
-from shutil import copy2
+from collections import OrderedDict, defaultdict
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.utils.text import slugify
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
@@ -15,6 +13,7 @@ from billing.models import MeasurementLineKind, MeasurementPeriod, WorkflowStatu
 from billing.services.measurement_calc import compute_incc_factor, compute_period_totals, get_item_cumulative
 from exports.models import ExportStatus, ExportType, MeasurementExport
 from pricing.models import AdjustmentApplyTo
+from utils.excel import atomic_save_workbook, escape_excel_formula
 from utils.paths import get_exports_dir, get_template_path
 
 TEMPLATE_NAME = "boletim_template.xlsx"
@@ -59,6 +58,18 @@ def _location_text(line) -> str:
     location = _to_text(getattr(line.location, "code", None))
     reference = _to_text(getattr(line, "application_reference", ""))
     if reference == "-":
+        histories_manager = getattr(line, "histories", None)
+        if histories_manager is not None:
+            refs: list[str] = []
+            seen: set[str] = set()
+            for history in histories_manager.all():
+                ref = (getattr(history, "application_reference", "") or "").strip()
+                if ref and ref not in seen:
+                    seen.add(ref)
+                    refs.append(ref)
+            if refs:
+                reference = ", ".join(refs)
+    if reference == "-":
         return location
     if location == "-":
         return reference
@@ -89,10 +100,12 @@ def _compute_indexed_total(
     factor: Decimal,
 ) -> Decimal:
     if apply_to == AdjustmentApplyTo.MATERIAL:
-        return (total_material * factor) + total_labor
-    if apply_to == AdjustmentApplyTo.LABOR:
-        return total_material + (total_labor * factor)
-    return (total_material + total_labor) * factor
+        indexed = (total_material * factor) + total_labor
+    elif apply_to == AdjustmentApplyTo.LABOR:
+        indexed = total_material + (total_labor * factor)
+    else:
+        indexed = (total_material + total_labor) * factor
+    return indexed.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _build_render_context(period: MeasurementPeriod) -> dict:
@@ -232,7 +245,9 @@ def get_discipline_sort_key(discipline) -> tuple:
 
 def group_measurement_data_by_discipline(period: MeasurementPeriod) -> OrderedDict:
     lines = list(
-        period.lines.select_related("item", "item__unit", "item__discipline", "location", "extra_unit").order_by("id")
+        period.lines.select_related("item", "item__unit", "item__discipline", "location", "extra_unit")
+        .prefetch_related("histories")
+        .order_by("id")
     )
 
     contracted_lines = [
@@ -264,16 +279,22 @@ def group_measurement_data_by_discipline(period: MeasurementPeriod) -> OrderedDi
         )
     )
 
+    previous_by_item: dict[int, Decimal] = {}
+    running_effective_by_item: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+
     for line in contracted_lines:
         item = line.item
         if item is None:
             continue
-        previous = get_item_cumulative(period.project, line.item_id, period.number - 1)
+        if line.item_id not in previous_by_item:
+            previous_by_item[line.item_id] = get_item_cumulative(period.project, line.item_id, period.number - 1)
+        previous = previous_by_item[line.item_id]
         contracted_qty = _to_decimal(item.qty_contracted)
         period_qty = _to_decimal(line.qty_period)
         excess_qty = max(_to_decimal(line.excess_qty), Decimal("0"))
         contracted_effective_qty = max(period_qty - excess_qty, Decimal("0"))
-        accumulated = previous + contracted_effective_qty
+        running_effective_by_item[line.item_id] += contracted_effective_qty
+        accumulated = previous + running_effective_by_item[line.item_id]
         percent = Decimal("0")
         if contracted_qty > 0:
             percent = accumulated / contracted_qty
@@ -372,7 +393,7 @@ def _set_cell_value(ws: Worksheet, row: int, column: int, value):
                 ws.unmerge_cells(str(merged_range))
                 break
         cell = ws.cell(row=row, column=column)
-    cell.value = value
+    cell.value = escape_excel_formula(value)
     return cell
 
 
@@ -431,7 +452,7 @@ def _write_table(
             cell = _set_cell_value(ws, current_row, start_col + idx, value)
             align = "left" if idx in left_align_cols else "center"
             _style_cell(cell, bold=False, align=align, fill_header=False)
-            if idx in number_formats and value not in (None, "-", ""):
+            if idx in number_formats and isinstance(value, (int, float, Decimal)):
                 cell.number_format = number_formats[idx]
         current_row += 1
 
@@ -676,11 +697,16 @@ def _render_sheet(ws: Worksheet, period: MeasurementPeriod, data: dict, context:
     _render_summary_and_signatures(ws, row, context)
 
 
-@transaction.atomic
 def generate_xlsx_boletim(period_id: int):
     period = (
         MeasurementPeriod.objects.select_related("project", "project__client")
-        .prefetch_related("lines__item__unit", "lines__item__discipline", "lines__location", "lines__extra_unit")
+        .prefetch_related(
+            "lines__item__unit",
+            "lines__item__discipline",
+            "lines__location",
+            "lines__extra_unit",
+            "lines__histories",
+        )
         .get(pk=period_id)
     )
 
@@ -694,6 +720,7 @@ def generate_xlsx_boletim(period_id: int):
     output_path = export_dir / filename
     relative_file_path = str(output_path.relative_to(exports_dir))
 
+    workbook = None
     try:
         try:
             template_path = get_template_path(TEMPLATE_NAME)
@@ -707,12 +734,11 @@ def generate_xlsx_boletim(period_id: int):
             raise ValidationError("Nao ha linhas contratadas ou extras para gerar o boletim.")
         context = _build_render_context(period)
 
-        copy2(template_path, output_path)
-
-        workbook = load_workbook(output_path)
+        workbook = load_workbook(template_path)
         sheet = workbook[workbook.sheetnames[0]]
         _render_sheet(sheet, period, data, context)
-        workbook.save(output_path)
+        atomic_save_workbook(workbook, output_path)
+        workbook = None
 
         export_record = MeasurementExport.objects.create(
             project=period.project,
@@ -724,6 +750,8 @@ def generate_xlsx_boletim(period_id: int):
         return export_record, output_path
 
     except Exception as exc:
+        if workbook is not None:
+            workbook.close()
         export_record = MeasurementExport.objects.create(
             project=period.project,
             period=period,

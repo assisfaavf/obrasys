@@ -3,6 +3,7 @@ from pathlib import Path
 
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.db import transaction
 from django.forms.models import inlineformset_factory
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -153,11 +154,12 @@ def daily_log_detail_view(request, daily_log_id: int):
             and occurrence_formset_is_valid
             and material_formset_is_valid
         ):
-            form.save()
-            team_formset.save()
-            activity_formset.save()
-            occurrence_formset.save()
-            material_formset.save()
+            with transaction.atomic():
+                form.save()
+                team_formset.save()
+                activity_formset.save()
+                occurrence_formset.save()
+                material_formset.save()
             messages.success(request, "Diário de obra atualizado.")
             return redirect("rdo:daily_log_detail", daily_log_id=daily_log.id)
         messages.error(request, "Não foi possível salvar o diário. Confira os campos destacados e tente novamente.")

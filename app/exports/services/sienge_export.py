@@ -1,13 +1,16 @@
+import logging
 import re
 import unicodedata
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from zipfile import BadZipFile
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.utils.text import slugify
 from openpyxl import load_workbook
+from openpyxl.cell.cell import MergedCell
+from openpyxl.utils.exceptions import InvalidFileException
 
 from billing.models import MeasurementLineKind, MeasurementPeriod, WorkflowStatus
 from billing.services.measurement_calc import get_item_cumulative
@@ -15,7 +18,10 @@ from catalog.models import BudgetItem
 from core.models import ProjectStage
 from core.services import get_stage_prefix_from_eap
 from exports.models import ExportStatus, ExportType, MeasurementExport
+from utils.excel import atomic_save_workbook, escape_excel_formula
 from utils.paths import get_exports_dir, get_template_path
+
+logger = logging.getLogger(__name__)
 
 TEMPLATE_NAME = "sienge_template.xlsx"
 DATA_START_ROW = 6
@@ -125,7 +131,9 @@ def _guess_data_end_row(sheet) -> int:
 def _clear_cells(sheet, *, row_start: int, row_end: int, col_start: int, col_end: int) -> None:
     for row in range(row_start, row_end + 1):
         for column in range(col_start, col_end + 1):
-            sheet.cell(row=row, column=column).value = None
+            cell = sheet.cell(row=row, column=column)
+            if not isinstance(cell, MergedCell):
+                cell.value = None
 
 
 def _find_header_column(sheet, aliases: tuple[str, ...], default: int) -> int:
@@ -157,15 +165,15 @@ def _set_project_metadata(workbook, project) -> None:
         return
 
     client = project.client
-    sheet["D6"] = project.name
-    sheet["D7"] = project.address or ""
-    sheet["D9"] = client.name
-    sheet["D10"] = client.document or ""
+    sheet["D6"] = escape_excel_formula(project.name)
+    sheet["D7"] = escape_excel_formula(project.address or "")
+    sheet["D9"] = escape_excel_formula(client.name)
+    sheet["D10"] = escape_excel_formula(client.document or "")
     sheet["D11"] = ""
-    sheet["D12"] = client.name
+    sheet["D12"] = escape_excel_formula(client.name)
     sheet["D13"] = "Cliente"
-    sheet["D14"] = client.phone or ""
-    sheet["D15"] = client.email or ""
+    sheet["D14"] = escape_excel_formula(client.phone or "")
+    sheet["D15"] = escape_excel_formula(client.email or "")
 
 
 def _stage_code_from_eap(eap_code: str) -> str:
@@ -248,22 +256,55 @@ def _update_stage_sheet(workbook, stage_rows: list[dict]) -> None:
         _clear_cells(sheet, row_start=DATA_START_ROW, row_end=data_end, col_start=1, col_end=2)
 
     for index, stage in enumerate(stage_rows, start=DATA_START_ROW):
-        sheet.cell(row=index, column=1).value = stage["code"]
-        sheet.cell(row=index, column=2).value = stage["description"]
+        sheet.cell(row=index, column=1).value = escape_excel_formula(stage["code"])
+        sheet.cell(row=index, column=2).value = escape_excel_formula(stage["description"])
 
 
-def _update_contract_sheet(workbook, items: list[BudgetItem], stage_context: dict) -> tuple[dict[str, int], list[str], int]:
+def _template_capacity_end() -> int:
+    try:
+        template_wb = _load_template_workbook()
+    except ValidationError:
+        return DATA_START_ROW - 1
+    try:
+        measurement_sheets = _get_measurement_sheets(template_wb)
+        if not measurement_sheets:
+            return DATA_START_ROW - 1
+        return _guess_data_end_row(measurement_sheets[0])
+    finally:
+        template_wb.close()
+
+
+def _resolve_contract_capacity_end(workbook, *, from_existing_master: bool = False) -> int:
+    contract_sheet = _find_contract_sheet(workbook)
+    if contract_sheet is None:
+        raise ValidationError("Template Sienge invalido: aba 'Itens de Contrato' nao encontrada.")
+
+    measurement_sheets = _get_measurement_sheets(workbook)
+    if not measurement_sheets:
+        raise ValidationError("Template Sienge invalido: nenhuma aba de medicao encontrada.")
+
+    candidates = [_guess_data_end_row(measurement_sheets[0])]
+    if from_existing_master:
+        candidates.append(_template_capacity_end())
+
+    capacity_end = max(candidates, default=DATA_START_ROW - 1)
+    if capacity_end < DATA_START_ROW:
+        raise ValidationError("Template Sienge invalido: area de itens da medicao nao encontrada.")
+    return capacity_end
+
+
+def _update_contract_sheet(
+    workbook,
+    items: list[BudgetItem],
+    stage_context: dict,
+    *,
+    from_existing_master: bool = False,
+) -> tuple[dict[str, int], list[str], int]:
     sheet = _find_contract_sheet(workbook)
     if sheet is None:
         raise ValidationError("Template Sienge invalido: aba 'Itens de Contrato' nao encontrada.")
 
-    measurement_sheet = _get_measurement_sheets(workbook)
-    if not measurement_sheet:
-        raise ValidationError("Template Sienge invalido: nenhuma aba de medicao encontrada.")
-
-    capacity_end = _guess_data_end_row(measurement_sheet[0])
-    if capacity_end < DATA_START_ROW:
-        raise ValidationError("Template Sienge invalido: area de itens da medicao nao encontrada.")
+    capacity_end = _resolve_contract_capacity_end(workbook, from_existing_master=from_existing_master)
 
     _clear_cells(sheet, row_start=DATA_START_ROW, row_end=capacity_end, col_start=1, col_end=10)
 
@@ -276,18 +317,20 @@ def _update_contract_sheet(workbook, items: list[BudgetItem], stage_context: dic
             continue
 
         stage_description = _resolve_stage_info(stage_context, item)["description"]
-        unit_total = _q_money((item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0")))
+        pu_material = item.pu_material or Decimal("0")
+        pu_labor = item.pu_labor or Decimal("0")
+        unit_total = pu_material + pu_labor
         qty_contracted = _q_qty(item.qty_contracted)
 
-        sheet.cell(row=row, column=1).value = stage_description
-        sheet.cell(row=row, column=2).value = item.eap_code
-        sheet.cell(row=row, column=3).value = item.description
-        sheet.cell(row=row, column=4).value = item.unit.code if item.unit_id else ""
+        sheet.cell(row=row, column=1).value = escape_excel_formula(stage_description)
+        sheet.cell(row=row, column=2).value = escape_excel_formula(item.eap_code)
+        sheet.cell(row=row, column=3).value = escape_excel_formula(item.description)
+        sheet.cell(row=row, column=4).value = escape_excel_formula(item.unit.code if item.unit_id else "")
         sheet.cell(row=row, column=5).value = qty_contracted
-        sheet.cell(row=row, column=6).value = _q_money(item.pu_material)
-        sheet.cell(row=row, column=7).value = _q_money(item.pu_labor)
-        sheet.cell(row=row, column=8).value = _q_money(qty_contracted * _q_money(item.pu_material))
-        sheet.cell(row=row, column=9).value = _q_money(qty_contracted * _q_money(item.pu_labor))
+        sheet.cell(row=row, column=6).value = pu_material
+        sheet.cell(row=row, column=7).value = pu_labor
+        sheet.cell(row=row, column=8).value = _q_money(qty_contracted * pu_material)
+        sheet.cell(row=row, column=9).value = _q_money(qty_contracted * pu_labor)
         sheet.cell(row=row, column=10).value = _q_money(qty_contracted * unit_total)
         row_by_eap[item.eap_code] = row
 
@@ -327,11 +370,27 @@ def _format_period_label(period: MeasurementPeriod) -> str:
     return ""
 
 
+def _line_application_reference(line) -> str:
+    direct = (getattr(line, "application_reference", "") or "").strip()
+    if direct:
+        return direct
+    references: list[str] = []
+    seen: set[str] = set()
+    histories_manager = getattr(line, "histories", None)
+    if histories_manager is not None:
+        for history in histories_manager.all():
+            ref = (getattr(history, "application_reference", "") or "").strip()
+            if ref and ref not in seen:
+                seen.add(ref)
+                references.append(ref)
+    return ", ".join(references)
+
+
 def _append_application_context(description: str, line) -> str:
     parts = [description]
     if line.location_id and line.location and line.location.code:
         parts.append(f"Local {line.location.code}")
-    application_reference = (getattr(line, "application_reference", "") or "").strip()
+    application_reference = _line_application_reference(line)
     if application_reference:
         parts.append(f"Referencia {application_reference}")
     return " | ".join(parts)
@@ -339,7 +398,9 @@ def _append_application_context(description: str, line) -> str:
 
 def _build_contract_progress(period: MeasurementPeriod, stage_context: dict) -> tuple[dict[str, dict], list[dict], list[dict]]:
     lines = list(
-        period.lines.select_related("item", "item__unit", "location", "extra_unit").order_by("item_id", "id")
+        period.lines.select_related("item", "item__unit", "location", "extra_unit")
+        .prefetch_related("histories")
+        .order_by("item_id", "id")
     )
 
     contracted_progress: dict[str, dict] = {}
@@ -451,9 +512,9 @@ def _write_measurement_row(
     if quantity_contracted > 0:
         percent_executed = (cumulative_qty / quantity_contracted).quantize(QTY_Q, rounding=ROUND_HALF_UP)
 
-    target_sheet.cell(row=row, column=columns["stage"]).value = stage_value
-    target_sheet.cell(row=row, column=columns["item"]).value = item_code
-    target_sheet.cell(row=row, column=columns["description"]).value = description
+    target_sheet.cell(row=row, column=columns["stage"]).value = escape_excel_formula(stage_value)
+    target_sheet.cell(row=row, column=columns["item"]).value = escape_excel_formula(item_code)
+    target_sheet.cell(row=row, column=columns["description"]).value = escape_excel_formula(description)
     target_sheet.cell(row=row, column=columns["quantity_contracted"]).value = quantity_contracted
     target_sheet.cell(row=row, column=columns["value_contracted"]).value = _q_money(quantity_contracted * unit_total)
     target_sheet.cell(row=row, column=columns["balance"]).value = _q_qty(
@@ -502,8 +563,8 @@ def _write_measured_contract_progress_rows(
             item_code=item.eap_code,
             description=item.description,
             quantity_contracted=_q_qty(item.qty_contracted),
-            pu_material=_q_money(item.pu_material),
-            pu_labor=_q_money(item.pu_labor),
+            pu_material=item.pu_material or Decimal("0"),
+            pu_labor=item.pu_labor or Decimal("0"),
             cumulative_qty=progress["cumulative"],
             executed_qty=progress["quantity"],
         )
@@ -513,16 +574,24 @@ def _write_measured_contract_progress_rows(
     return filled_count, missing_eap, cells_written
 
 
-def update_sienge_sheet_for_period(workbook, project, period, stage_context: dict | None = None):
+def update_sienge_sheet_for_period(
+    workbook,
+    project,
+    period,
+    stage_context: dict | None = None,
+    *,
+    capacity_end: int | None = None,
+):
     stage_context = stage_context or _new_stage_context(project)
     contract_sheet = _find_contract_sheet(workbook)
     if contract_sheet is None:
         raise ValidationError("Template Sienge invalido: aba 'Itens de Contrato' nao encontrada.")
 
     target_sheet = clone_measurement_sheet_if_needed(workbook, period.number)
-    capacity_end = _guess_data_end_row(contract_sheet)
-    if capacity_end < DATA_START_ROW:
-        capacity_end = _guess_data_end_row(target_sheet)
+    if capacity_end is None:
+        capacity_end = _guess_data_end_row(contract_sheet)
+        if capacity_end < DATA_START_ROW:
+            capacity_end = _guess_data_end_row(target_sheet)
     if capacity_end < DATA_START_ROW:
         raise ValidationError("Template Sienge invalido: area de dados de medicao nao encontrada.")
 
@@ -584,16 +653,16 @@ def _update_consolidated_item_sheet(
             break
 
         qty_contracted = _q_qty(item.qty_contracted)
-        unit_total = _q_money((item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0")))
+        unit_total = (item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0"))
         executed_qty = _q_qty(cumulative_by_eap[item.eap_code])
         balance = _q_qty(max(qty_contracted - executed_qty, Decimal("0")))
         percent = Decimal("0")
         if qty_contracted > 0:
             percent = (executed_qty / qty_contracted).quantize(QTY_Q, rounding=ROUND_HALF_UP)
 
-        sheet.cell(row=row, column=1).value = _resolve_stage_info(stage_context, item)["description"]
-        sheet.cell(row=row, column=2).value = item.eap_code
-        sheet.cell(row=row, column=3).value = item.description
+        sheet.cell(row=row, column=1).value = escape_excel_formula(_resolve_stage_info(stage_context, item)["description"])
+        sheet.cell(row=row, column=2).value = escape_excel_formula(item.eap_code)
+        sheet.cell(row=row, column=3).value = escape_excel_formula(item.description)
         sheet.cell(row=row, column=4).value = qty_contracted
         sheet.cell(row=row, column=5).value = _q_money(qty_contracted * unit_total)
         sheet.cell(row=row, column=6).value = balance
@@ -619,7 +688,7 @@ def _update_consolidated_stage_sheet(workbook, stage_rows: list[dict], period_su
     for stage in stage_rows:
         for item in stage["items"]:
             qty_contracted = _q_qty(item.qty_contracted)
-            unit_total = _q_money((item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0")))
+            unit_total = (item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0"))
             contracted_qty_by_stage[stage["code"]] += qty_contracted
             contracted_value_by_stage[stage["code"]] += _q_money(qty_contracted * unit_total)
 
@@ -627,7 +696,7 @@ def _update_consolidated_stage_sheet(workbook, stage_rows: list[dict], period_su
         for progress in period_summary["contracted_progress"].values():
             stage_code = progress["stage"]
             item = progress["item"]
-            unit_total = _q_money((item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0")))
+            unit_total = (item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0"))
             executed_qty = _q_qty(progress["quantity"])
             executed_qty_by_stage[stage_code] += executed_qty
             executed_value_by_stage[stage_code] += _q_money(executed_qty * unit_total)
@@ -640,8 +709,8 @@ def _update_consolidated_stage_sheet(workbook, stage_rows: list[dict], period_su
         if qty_contracted > 0:
             percent = (executed_qty / qty_contracted).quantize(QTY_Q, rounding=ROUND_HALF_UP)
 
-        sheet.cell(row=row, column=1).value = stage["code"]
-        sheet.cell(row=row, column=2).value = stage["description"]
+        sheet.cell(row=row, column=1).value = escape_excel_formula(stage["code"])
+        sheet.cell(row=row, column=2).value = escape_excel_formula(stage["description"])
         sheet.cell(row=row, column=3).value = qty_contracted
         sheet.cell(row=row, column=4).value = _q_money(contracted_value_by_stage[stage["code"]])
         sheet.cell(row=row, column=5).value = _q_qty(max(qty_contracted - executed_qty, Decimal("0")))
@@ -660,17 +729,17 @@ def _write_extras_sheet(workbook, rows: list[dict]) -> None:
 
     for offset, row_data in enumerate(rows, start=2):
         sheet.cell(row=offset, column=1).value = row_data["measurement_number"]
-        sheet.cell(row=offset, column=2).value = row_data["reference"]
+        sheet.cell(row=offset, column=2).value = escape_excel_formula(row_data["reference"])
         sheet.cell(row=offset, column=3).value = row_data["start_date"]
         sheet.cell(row=offset, column=4).value = row_data["end_date"]
-        sheet.cell(row=offset, column=5).value = row_data["stage"]
-        sheet.cell(row=offset, column=6).value = row_data["description"]
-        sheet.cell(row=offset, column=7).value = row_data["unit"]
+        sheet.cell(row=offset, column=5).value = escape_excel_formula(row_data["stage"])
+        sheet.cell(row=offset, column=6).value = escape_excel_formula(row_data["description"])
+        sheet.cell(row=offset, column=7).value = escape_excel_formula(row_data["unit"])
         sheet.cell(row=offset, column=8).value = _q_qty(row_data["quantity"])
-        sheet.cell(row=offset, column=9).value = _q_money(row_data["pu_material"])
-        sheet.cell(row=offset, column=10).value = _q_money(row_data["pu_labor"])
+        sheet.cell(row=offset, column=9).value = row_data["pu_material"]
+        sheet.cell(row=offset, column=10).value = row_data["pu_labor"]
         sheet.cell(row=offset, column=11).value = _q_money(row_data["total"])
-        sheet.cell(row=offset, column=12).value = row_data["justification"]
+        sheet.cell(row=offset, column=12).value = escape_excel_formula(row_data["justification"])
 
 
 def _ensure_workbook_calculates(workbook) -> None:
@@ -735,10 +804,17 @@ def _load_template_workbook():
     return load_workbook(template_path)
 
 
-def _load_base_workbook(base_workbook_path: Path | None = None):
+def _load_base_workbook(base_workbook_path: Path | None = None) -> tuple[object, bool]:
     if base_workbook_path is not None and base_workbook_path.exists():
-        return load_workbook(base_workbook_path)
-    return _load_template_workbook()
+        try:
+            return load_workbook(base_workbook_path), True
+        except (InvalidFileException, BadZipFile, OSError, KeyError) as exc:
+            logger.warning(
+                "Arquivo Sienge Mestre existente corrompido (%s); recarregando template padrao: %s",
+                base_workbook_path,
+                exc,
+            )
+    return _load_template_workbook(), False
 
 
 def _generate_workbook_for_periods(
@@ -747,68 +823,82 @@ def _generate_workbook_for_periods(
     periods: list[MeasurementPeriod],
     base_workbook_path: Path | None = None,
 ):
-    workbook = _load_base_workbook(base_workbook_path)
-    _ensure_workbook_calculates(workbook)
-    _set_project_metadata(workbook, project)
+    workbook, from_existing_master = _load_base_workbook(base_workbook_path)
+    try:
+        _ensure_workbook_calculates(workbook)
+        _set_project_metadata(workbook, project)
 
-    items = list(
-        BudgetItem.objects.select_related("unit")
-        .filter(project=project, is_active=True)
-        .order_by("eap_code", "id")
-    )
-    stage_context = _new_stage_context(project)
-    stage_rows = _build_stage_rows(items, stage_context)
-    _update_stage_sheet(workbook, stage_rows)
-    _, overflow_items, capacity_end = _update_contract_sheet(workbook, items, stage_context)
-
-    max_period_number = max([period.number for period in periods], default=12)
-    for number in range(1, max_period_number + 1):
-        clone_measurement_sheet_if_needed(workbook, number)
-    for sheet in _get_measurement_sheets(workbook):
-        _clear_measurement_sheet(sheet, capacity_end)
-
-    period_summaries: list[dict] = []
-    extras_rows: list[dict] = []
-    missing_eap_all: set[str] = set(overflow_items)
-
-    for period in periods:
-        summary, extra_entries, excess_entries = update_sienge_sheet_for_period(workbook, project, period, stage_context)
-        contracted_progress, _, _ = _build_contract_progress(period, stage_context)
-        summary["missing_eap_list"] = sorted(set(summary["missing_eap_list"]) | set(overflow_items))
-        summary["missing_eap_count"] = len(summary["missing_eap_list"])
-        period_summaries.append(
-            {
-                "summary": summary,
-                "contracted_progress": contracted_progress,
-            }
+        items = list(
+            BudgetItem.objects.select_related("unit")
+            .filter(project=project, is_active=True)
+            .order_by("eap_code", "id")
         )
-        extras_rows.extend(extra_entries)
-        extras_rows.extend(excess_entries)
-        missing_eap_all.update(summary["missing_eap_list"])
+        stage_context = _new_stage_context(project)
+        stage_rows = _build_stage_rows(items, stage_context)
+        _update_stage_sheet(workbook, stage_rows)
+        _, overflow_items, capacity_end = _update_contract_sheet(
+            workbook,
+            items,
+            stage_context,
+            from_existing_master=from_existing_master,
+        )
 
-    _update_consolidated_item_sheet(workbook, items, period_summaries, capacity_end, stage_context)
-    _update_consolidated_stage_sheet(workbook, stage_rows, period_summaries)
-    _write_extras_sheet(workbook, extras_rows)
+        max_period_number = max([period.number for period in periods], default=12)
+        for number in range(1, max_period_number + 1):
+            clone_measurement_sheet_if_needed(workbook, number)
+        for sheet in _get_measurement_sheets(workbook):
+            _clear_measurement_sheet(sheet, capacity_end)
 
-    stage_warnings = _stage_warning_summary(stage_context)
-    summary_json = {
-        "period_count": len(periods),
-        "periods": [item["summary"] for item in period_summaries],
-        "items_filled_count": sum(item["summary"]["items_filled_count"] for item in period_summaries),
-        "extras_filled_count": sum(item["summary"]["extras_filled_count"] for item in period_summaries),
-        "excess_filled_count": sum(item["summary"]["excess_filled_count"] for item in period_summaries),
-        "missing_eap_count": len(missing_eap_all),
-        "missing_eap_list": sorted(missing_eap_all),
-        **stage_warnings,
-    }
-    return workbook, summary_json
+        period_summaries: list[dict] = []
+        extras_rows: list[dict] = []
+        missing_eap_all: set[str] = set(overflow_items)
+
+        for period in periods:
+            summary, extra_entries, excess_entries = update_sienge_sheet_for_period(
+                workbook,
+                project,
+                period,
+                stage_context,
+                capacity_end=capacity_end,
+            )
+            contracted_progress, _, _ = _build_contract_progress(period, stage_context)
+            summary["missing_eap_list"] = sorted(set(summary["missing_eap_list"]) | set(overflow_items))
+            summary["missing_eap_count"] = len(summary["missing_eap_list"])
+            period_summaries.append(
+                {
+                    "summary": summary,
+                    "contracted_progress": contracted_progress,
+                }
+            )
+            extras_rows.extend(extra_entries)
+            extras_rows.extend(excess_entries)
+            missing_eap_all.update(summary["missing_eap_list"])
+
+        _update_consolidated_item_sheet(workbook, items, period_summaries, capacity_end, stage_context)
+        _update_consolidated_stage_sheet(workbook, stage_rows, period_summaries)
+        _write_extras_sheet(workbook, extras_rows)
+
+        stage_warnings = _stage_warning_summary(stage_context)
+        summary_json = {
+            "period_count": len(periods),
+            "periods": [item["summary"] for item in period_summaries],
+            "items_filled_count": sum(item["summary"]["items_filled_count"] for item in period_summaries),
+            "extras_filled_count": sum(item["summary"]["extras_filled_count"] for item in period_summaries),
+            "excess_filled_count": sum(item["summary"]["excess_filled_count"] for item in period_summaries),
+            "missing_eap_count": len(missing_eap_all),
+            "missing_eap_list": sorted(missing_eap_all),
+            **stage_warnings,
+        }
+        return workbook, summary_json
+    except Exception:
+        workbook.close()
+        raise
 
 
-@transaction.atomic
 def generate_sienge_snapshot(period_id: int):
     period = (
         MeasurementPeriod.objects.select_related("project", "project__client")
-        .prefetch_related("lines__item__unit", "lines__location", "lines__extra_unit")
+        .prefetch_related("lines__item__unit", "lines__location", "lines__extra_unit", "lines__histories")
         .get(pk=period_id)
     )
     project = period.project
@@ -818,7 +908,7 @@ def generate_sienge_snapshot(period_id: int):
 
     try:
         workbook, summary_json = _generate_workbook_for_periods(project=project, periods=[period])
-        workbook.save(output_path)
+        atomic_save_workbook(workbook, output_path)
         export_record = _create_export_record(
             project=project,
             period=period,
@@ -841,14 +931,13 @@ def generate_sienge_snapshot(period_id: int):
         return export_record, None
 
 
-@transaction.atomic
 def generate_sienge_master(project_id: int):
     from core.models import Project
 
     project = Project.objects.select_related("client").get(pk=project_id)
     periods = list(
         project.measurement_periods.exclude(workflow_status=WorkflowStatus.CANCELLED)
-        .prefetch_related("lines__item__unit", "lines__location", "lines__extra_unit")
+        .prefetch_related("lines__item__unit", "lines__location", "lines__extra_unit", "lines__histories")
         .order_by("number")
     )
 
@@ -862,7 +951,7 @@ def generate_sienge_master(project_id: int):
             periods=periods,
             base_workbook_path=output_path,
         )
-        workbook.save(output_path)
+        atomic_save_workbook(workbook, output_path)
         export_record = _create_export_record(
             project=project,
             period=None,

@@ -4,7 +4,6 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import transaction
 from django.utils.text import slugify
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
@@ -15,6 +14,7 @@ from PIL import Image as PilImage
 
 from exports.models import ExportStatus, ExportType, MeasurementExport
 from rdo.models import DailyWorkLog
+from utils.excel import atomic_save_workbook, escape_excel_formula
 from utils.paths import get_exports_dir, get_template_path
 
 TEMPLATE_NAME = "modelo-de-diario-de-obras-2-0.xlsx"
@@ -51,7 +51,7 @@ def _write(ws: Worksheet, row: int, col: int, value) -> None:
             if cell.coordinate in merged_range:
                 cell = ws.cell(row=merged_range.min_row, column=merged_range.min_col)
                 break
-    cell.value = value
+    cell.value = escape_excel_formula(value)
 
 
 def _write_pair(ws: Worksheet, row: int, label: str, value) -> None:
@@ -66,8 +66,11 @@ def _template_logo_bytes(template_path: Path) -> bytes | None:
             if not name.startswith("xl/media/"):
                 continue
             data = archive.read(name)
-            with PilImage.open(BytesIO(data)) as image:
-                width, height = image.size
+            try:
+                with PilImage.open(BytesIO(data)) as image:
+                    width, height = image.size
+            except Exception:
+                continue
             candidates.append((width * height, name, data))
 
     if not candidates:
@@ -350,7 +353,6 @@ def fill_daily_log_sheet(workbook, daily_log: DailyWorkLog) -> None:
         _write(ws, row, 5, _join_parts(entry.quantity, entry.unit_snapshot))
 
 
-@transaction.atomic
 def generate_rdo_xlsx(daily_log_id: int):
     daily_log = (
         DailyWorkLog.objects.select_related("project", "project__client", "project__work_order_info")
@@ -366,6 +368,7 @@ def generate_rdo_xlsx(daily_log_id: int):
         .get(pk=daily_log_id)
     )
 
+    workbook = None
     try:
         template_path = get_template_path(TEMPLATE_NAME)
         workbook = load_workbook(template_path)
@@ -375,11 +378,16 @@ def generate_rdo_xlsx(daily_log_id: int):
         add_template_logos(workbook, template_path)
 
         slug_project = slugify(daily_log.project.name) or f"project-{daily_log.project_id}"
-        export_dir = get_exports_dir() / str(daily_log.project_id) / "rdo"
+        exports_dir = get_exports_dir()
+        export_dir = exports_dir / str(daily_log.project_id) / "rdo"
         export_dir.mkdir(parents=True, exist_ok=True)
         output_path = export_dir / f"RDO_{daily_log.log_date:%Y-%m-%d}_{slug_project}.xlsx"
-        workbook.save(output_path)
+        relative_file_path = str(output_path.relative_to(exports_dir))
+        atomic_save_workbook(workbook, output_path)
+        workbook = None
     except Exception as exc:
+        if workbook is not None:
+            workbook.close()
         export_record = MeasurementExport.objects.create(
             project=daily_log.project,
             period=None,
@@ -399,7 +407,7 @@ def generate_rdo_xlsx(daily_log_id: int):
         project=daily_log.project,
         period=None,
         export_type=ExportType.RDO_XLSX,
-        file_path=str(Path(output_path)),
+        file_path=relative_file_path,
         status=ExportStatus.OK,
         summary_json={
             "daily_log_id": daily_log.id,
