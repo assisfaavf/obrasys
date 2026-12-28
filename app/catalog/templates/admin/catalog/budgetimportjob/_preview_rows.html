@@ -1,0 +1,46 @@
+{% if rows %}
+  <div class="budget-import-table-wrap">
+    {% if rows_total %}
+      <p class="budget-import-meta">Mostrando {{ rows|length }} de {{ rows_total }} linha(s).</p>
+    {% endif %}
+    <table class="budget-import-table">
+      <thead>
+        <tr>
+          <th class="col-num">Linha</th>
+          <th>EAP</th>
+          <th>Descrição</th>
+          <th>Unid.</th>
+          <th class="col-num">Qtd. contratada</th>
+          <th class="col-num">PU Material</th>
+          <th class="col-num">PU MDO</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr class="{% if not row.valid %}is-invalid{% endif %}">
+            <td class="col-num">{{ row.line_number }}</td>
+            <td><code>{{ row.eap_code|default:"-" }}</code></td>
+            <td>{{ row.description|default:"-" }}</td>
+            <td>{{ row.unit|default:"-" }}</td>
+            <td class="col-num">{{ row.qty_contracted }}</td>
+            <td class="col-num">{{ row.pu_material }}</td>
+            <td class="col-num">{{ row.pu_labor }}</td>
+            <td>
+              {% if row.valid %}
+                <span class="budget-import-badge is-ok">Válido</span>
+              {% else %}
+                <span class="budget-import-badge is-err">Inválido</span>
+                {% if row.errors %}
+                  <div class="budget-import-row-errors">{{ row.errors|join:"; " }}</div>
+                {% endif %}
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="budget-import-empty">Nenhuma linha disponível no preview.</p>
+{% endif %}

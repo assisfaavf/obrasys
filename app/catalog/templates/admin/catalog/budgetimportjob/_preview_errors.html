@@ -1,0 +1,24 @@
+{% if errors %}
+  <div class="budget-import-table-wrap">
+    <table class="budget-import-table">
+      <thead>
+        <tr>
+          <th class="col-num">Linha</th>
+          <th>Campo</th>
+          <th>Mensagem</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for err in errors %}
+          <tr class="is-invalid">
+            <td class="col-num">{{ err.line|default:"-" }}</td>
+            <td><code>{{ err.field|default:"-" }}</code></td>
+            <td>{{ err.message }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="budget-import-ok-text">Nenhum erro encontrado no preview.</p>
+{% endif %}

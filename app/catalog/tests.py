@@ -1,15 +1,30 @@
 ﻿from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
 from django.forms.models import inlineformset_factory
 from django.test import TestCase
 from django.urls import reverse
 
-from catalog.forms import BudgetItemAdditionalMaterialForm, BudgetItemAdditionalMaterialInlineFormSet
-from catalog.models import BudgetImportMode, BudgetItem, BudgetItemAdditionalMaterial, Discipline, Unit
+from catalog.forms import (
+    BudgetImportUploadForm,
+    BudgetItemAdditionalMaterialForm,
+    BudgetItemAdditionalMaterialInlineFormSet,
+)
+from catalog.models import (
+    BudgetImportJobStatus,
+    BudgetImportMode,
+    BudgetItem,
+    BudgetItemAdditionalMaterial,
+    Discipline,
+    Unit,
+)
 from catalog.services.budget_import import (
     IMPORT_TEMPLATE_NAME,
+    MAX_CSV_BYTES,
     apply_import_job,
     build_preview_data,
     create_preview_job,
@@ -27,6 +42,26 @@ class DecimalNormalizationTests(TestCase):
         self.assertEqual(parse_decimal("1234,56", empty_is_zero=False), Decimal("1234.56"))
         self.assertEqual(parse_decimal("", empty_is_zero=True), Decimal("0"))
 
+    def test_parse_decimal_preserves_three_and_four_decimal_numbers(self):
+        self.assertEqual(parse_decimal("0,500", empty_is_zero=False), Decimal("0.500"))
+        self.assertEqual(parse_decimal("0.500", empty_is_zero=False), Decimal("0.500"))
+        self.assertEqual(parse_decimal("0.125", empty_is_zero=False), Decimal("0.125"))
+        self.assertEqual(parse_decimal("1,250", empty_is_zero=False), Decimal("1.250"))
+        self.assertEqual(parse_decimal("1.250", empty_is_zero=False), Decimal("1.250"))
+        self.assertEqual(parse_decimal("12,3456", empty_is_zero=False), Decimal("12.3456"))
+        self.assertEqual(parse_decimal("12.3456", empty_is_zero=False), Decimal("12.3456"))
+
+    def test_parse_decimal_handles_multi_thousands_and_rejects_malformed_groups(self):
+        self.assertEqual(parse_decimal("1.234.567", empty_is_zero=False), Decimal("1234567"))
+        self.assertEqual(parse_decimal("1,234,567", empty_is_zero=False), Decimal("1234567"))
+        self.assertEqual(parse_decimal("1.234.567,890", empty_is_zero=False), Decimal("1234567.890"))
+        self.assertEqual(parse_decimal("1,234,567.890", empty_is_zero=False), Decimal("1234567.890"))
+
+        for invalid in ("", "1.2,34", "1,2.34", "1.2.3", "1,2,3", "abc"):
+            with self.subTest(raw=invalid):
+                with self.assertRaises(ValueError):
+                    parse_decimal(invalid, empty_is_zero=False)
+
     def test_strip_manufacturer_hint_removes_trailing_fabricator_suggestions(self):
         self.assertEqual(
             strip_manufacturer_hint("Bacia sanitária convencional - FAB. ASTRA OU EQUIVALENTE"),
@@ -40,6 +75,31 @@ class DecimalNormalizationTests(TestCase):
             strip_manufacturer_hint("Registro de pressão (FAB. DECA OU EQUIVALENTE)"),
             "Registro de pressão",
         )
+        self.assertEqual(
+            strip_manufacturer_hint("Tubo PVC (50mm) - FAB. TIGRE"),
+            "Tubo PVC (50mm)",
+        )
+        self.assertEqual(
+            strip_manufacturer_hint("Registro de esfera (MARCA DECA)"),
+            "Registro de esfera",
+        )
+        self.assertEqual(
+            strip_manufacturer_hint("Tubo PVC 50mm - MARCA TIGRE"),
+            "Tubo PVC 50mm",
+        )
+
+    def test_strip_manufacturer_hint_preserves_legitimate_words(self):
+        preserved_cases = (
+            "Fita de marcação",
+            "Tubo fabricado em PVC",
+            "Caixa pré-fabricada de concreto",
+            "Tubo sem marca",
+            "Fita para marca d'água",
+            "Tubo PVC (sem marca)",
+        )
+        for text in preserved_cases:
+            with self.subTest(text=text):
+                self.assertEqual(strip_manufacturer_hint(text), text)
 
 
 class BudgetImportServiceTests(TestCase):
@@ -166,6 +226,153 @@ class BudgetImportServiceTests(TestCase):
         item = BudgetItem.objects.get(project=self.project, eap_code="1.1")
         self.assertEqual(item.description, "Tubo PVC soldavel")
 
+    def test_import_preserves_three_decimal_contracted_quantities(self):
+        csv_content = self._make_csv(
+            [
+                "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO",
+                "1.1;Cabo flexivel 2,5mm;M;0,500;2,1250;1,0500",
+                "1.2;Fita de marcação;M;1.250;3.50;0.75",
+            ]
+        )
+        job = create_preview_job(
+            project=self.project,
+            mode=BudgetImportMode.UPSERT_BY_EAP,
+            original_filename="decimais.csv",
+            csv_content=csv_content,
+            created_by=None,
+        )
+
+        summary = apply_import_job(job)
+
+        self.assertEqual(summary["created"], 2)
+        self.assertEqual(summary["errors"], [])
+        item_1 = BudgetItem.objects.get(project=self.project, eap_code="1.1")
+        item_2 = BudgetItem.objects.get(project=self.project, eap_code="1.2")
+        self.assertEqual(item_1.qty_contracted, Decimal("0.500"))
+        self.assertEqual(item_1.pu_material, Decimal("2.1250"))
+        self.assertEqual(item_1.pu_labor, Decimal("1.0500"))
+        self.assertEqual(item_2.description, "Fita de marcação")
+        self.assertEqual(item_2.qty_contracted, Decimal("1.250"))
+
+    def test_preview_flags_duplicate_eap_code_in_same_csv(self):
+        csv_content = self._make_csv(
+            [
+                "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO",
+                "1.1;Item original;M;10;1,00;2,00",
+                "1.1;Item duplicado;M;20;3,00;4,00",
+            ]
+        )
+        preview = build_preview_data(csv_content)
+
+        self.assertTrue(preview["normalized_rows"][0]["valid"])
+        self.assertFalse(preview["normalized_rows"][1]["valid"])
+        self.assertTrue(
+            any("duplicado" in err for err in preview["normalized_rows"][1]["errors"])
+        )
+
+    def test_preview_validates_field_lengths_and_decimal_precision(self):
+        long_eap = "1" * 41
+        long_desc = "A" * 256
+        long_unit = "U" * 21
+        csv_content = self._make_csv(
+            [
+                "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO",
+                f"{long_eap};{long_desc};{long_unit};1,2345;2,12345;10000000000",
+            ]
+        )
+        preview = build_preview_data(csv_content)
+        errors = preview["normalized_rows"][0]["errors"]
+
+        self.assertFalse(preview["normalized_rows"][0]["valid"])
+        self.assertTrue(any("eap_code excede 40" in e for e in errors))
+        self.assertTrue(any("description excede 255" in e for e in errors))
+        self.assertTrue(any("unit excede 20" in e for e in errors))
+        self.assertTrue(any("qty_contracted excede 3 casas decimais" in e for e in errors))
+        self.assertTrue(any("pu_material excede 4 casas decimais" in e for e in errors))
+        self.assertTrue(any("pu_labor excede o limite numerico" in e for e in errors))
+
+    def test_preview_rejects_oversized_csv_and_row_limit(self):
+        oversized = b"a" * (MAX_CSV_BYTES + 1)
+        job = create_preview_job(
+            project=self.project,
+            mode=BudgetImportMode.UPSERT_BY_EAP,
+            original_filename="grande.csv",
+            csv_content=oversized,
+            created_by=None,
+        )
+        self.assertEqual(job.status, BudgetImportJobStatus.ERROR)
+        self.assertIn("excede o limite", job.summary_json["error_message"])
+
+        csv_content = self._make_csv(
+            [
+                "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO",
+                "1.1;Item 1;M;1;1;1",
+                "1.2;Item 2;M;1;1;1",
+                "1.3;Item 3;M;1;1;1",
+            ]
+        )
+        with patch("catalog.services.budget_import.MAX_CSV_ROWS", 2):
+            with self.assertRaises(ValueError):
+                build_preview_data(csv_content)
+
+    def test_reapplying_applied_job_raises_without_corrupting_status(self):
+        csv_content = self._make_csv(
+            [
+                "ITEM,MATERIAL / SERVICO,UD,QUANT,P. UNIT MAT,P. UNIT MDO",
+                "1.1,Item unico,M2,10,1.00,2.00",
+            ]
+        )
+        job = create_preview_job(
+            project=self.project,
+            mode=BudgetImportMode.UPSERT_BY_EAP,
+            original_filename="unico.csv",
+            csv_content=csv_content,
+            created_by=None,
+        )
+        first_summary = apply_import_job(job)
+        self.assertEqual(job.status, BudgetImportJobStatus.APPLIED)
+
+        with self.assertRaises(ValueError):
+            apply_import_job(job)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, BudgetImportJobStatus.APPLIED)
+        self.assertEqual(job.summary_json, first_summary)
+        self.assertNotIn("error_message", job.summary_json)
+
+    def test_replace_all_blocks_when_no_valid_rows_and_preserves_existing_items(self):
+        existing_item = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="1.1",
+            description="Item ativo",
+            unit=self.unit,
+            qty_contracted=Decimal("10"),
+            pu_material=Decimal("1"),
+            pu_labor=Decimal("1"),
+            is_active=True,
+        )
+        csv_content = self._make_csv(
+            [
+                "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO",
+                "1.2;Item invalido;M2;-5;1,00;1,00",
+            ]
+        )
+        job = create_preview_job(
+            project=self.project,
+            mode=BudgetImportMode.REPLACE_ALL,
+            original_filename="invalido.csv",
+            csv_content=csv_content,
+            created_by=None,
+        )
+
+        with self.assertRaises(ValueError):
+            apply_import_job(job)
+
+        existing_item.refresh_from_db()
+        self.assertTrue(existing_item.is_active)
+        job.refresh_from_db()
+        self.assertEqual(job.status, BudgetImportJobStatus.PREVIEW)
+
 
 class BudgetImportAdminTests(TestCase):
     def setUp(self):
@@ -194,6 +401,65 @@ class BudgetImportAdminTests(TestCase):
         self.assertTrue(content.startswith(b"\xef\xbb\xbf"))
         decoded = content.decode("utf-8-sig")
         self.assertIn("ITEM;MATERIAL / SERVIÇO;UD;QUANT;P. UNIT MAT;P. UNIT MDO", decoded)
+
+    def test_upload_form_rejects_csv_larger_than_limit(self):
+        client_obj = Client.objects.create(name="Cliente Upload")
+        project = Project.objects.create(name="Projeto Upload", client=client_obj)
+        uploaded = SimpleUploadedFile("grande.csv", b"x" * (MAX_CSV_BYTES + 1), content_type="text/csv")
+
+        form = BudgetImportUploadForm(
+            data={"project": project.pk, "mode": BudgetImportMode.UPSERT_BY_EAP},
+            files={"csv_file": uploaded},
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("csv_file", form.errors)
+
+    def test_change_page_renders_preview_errors_and_summary_as_html_tables(self):
+        client_obj = Client.objects.create(name="Cliente Preview Tabela")
+        project = Project.objects.create(name="Projeto Preview Tabela", client=client_obj)
+        csv_content = "\n".join(
+            [
+                "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO",
+                "1.1;Fita <script>alert(1)</script> de marcação;M;0,500;2,1250;1,0500",
+                "1.2;Linha invalida;M;-5;1,00;1,00",
+            ]
+        ).encode("utf-8")
+        job = create_preview_job(
+            project=project,
+            mode=BudgetImportMode.UPSERT_BY_EAP,
+            original_filename="preview_tabela.csv",
+            csv_content=csv_content,
+            created_by=self.user,
+        )
+
+        change_url = reverse("admin:catalog_budgetimportjob_change", args=[job.pk])
+        response = self.client.get(change_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<table class="budget-import-table">')
+        self.assertContains(response, "Válido")
+        self.assertContains(response, "Inválido")
+        self.assertContains(response, "0.500")
+        self.assertContains(response, "&lt;script&gt;alert(1)&lt;/script&gt;")
+        self.assertNotContains(response, "<script>alert(1)</script>")
+        self.assertNotContains(response, "<pre>[")
+
+        apply_url = reverse("admin:catalog_budgetimportjob_apply_import", args=[job.pk])
+        apply_response = self.client.post(apply_url, follow=True)
+        self.assertEqual(apply_response.status_code, 200)
+        self.assertContains(apply_response, "budget-import-summary-table")
+        self.assertContains(apply_response, "Criados")
+        self.assertContains(apply_response, "Pulados")
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, BudgetImportJobStatus.APPLIED)
+
+        # Re-posting apply on an already applied job must keep APPLIED status.
+        reapply_response = self.client.post(apply_url, follow=True)
+        self.assertEqual(reapply_response.status_code, 200)
+        job.refresh_from_db()
+        self.assertEqual(job.status, BudgetImportJobStatus.APPLIED)
 
 
 class BudgetItemDisplayTests(TestCase):
@@ -337,3 +603,49 @@ class BudgetItemAdditionalMaterialTests(TestCase):
         self.assertIn(self.same_project_item, queryset)
         self.assertNotIn(self.parent_item, queryset)
         self.assertNotIn(self.other_project_item, queryset)
+
+    def test_additional_material_form_excludes_supply_items_and_blocks_supply_parent(self):
+        discipline = Discipline.objects.create(name="Hidraulica", code="HID")
+        supply_item = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="2.3",
+            description="Cola PVC",
+            unit=self.unit,
+            qty_contracted=Decimal("5"),
+            pu_material=Decimal("10"),
+            pu_labor=Decimal("0"),
+            discipline=discipline,
+            is_supply=True,
+        )
+
+        form_for_regular = BudgetItemAdditionalMaterialForm(parent_item=self.parent_item)
+        self.assertIn(self.same_project_item, form_for_regular.fields["additional_item"].queryset)
+        self.assertNotIn(supply_item, form_for_regular.fields["additional_item"].queryset)
+
+        form_for_supply = BudgetItemAdditionalMaterialForm(parent_item=supply_item)
+        self.assertEqual(form_for_supply.fields["additional_item"].queryset.count(), 0)
+
+    def test_database_check_constraints_block_self_reference_and_non_positive_qty(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                BudgetItemAdditionalMaterial.objects.bulk_create(
+                    [
+                        BudgetItemAdditionalMaterial(
+                            parent_item=self.parent_item,
+                            additional_item=self.parent_item,
+                            quantity_per_unit=Decimal("1.0000"),
+                        )
+                    ]
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                BudgetItemAdditionalMaterial.objects.bulk_create(
+                    [
+                        BudgetItemAdditionalMaterial(
+                            parent_item=self.parent_item,
+                            additional_item=self.same_project_item,
+                            quantity_per_unit=Decimal("0.0000"),
+                        )
+                    ]
+                )

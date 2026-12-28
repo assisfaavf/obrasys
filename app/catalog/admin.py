@@ -1,11 +1,9 @@
-import json
-
 from django.contrib import admin
 from django.contrib import messages
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
+from django.template.loader import render_to_string
 from django.urls import path, reverse
-from django.utils.html import format_html
 
 from catalog.forms import (
     BudgetImportUploadForm,
@@ -216,23 +214,32 @@ class BudgetImportJobAdmin(admin.ModelAdmin):
 
     @admin.display(description="Preview (primeiras 20 linhas)")
     def preview_rows_display(self, obj: BudgetImportJob):
-        rows = (obj.preview_json or {}).get("preview_rows", [])
-        return format_html(
-            "<pre>{}</pre>",
-            json.dumps(rows, indent=2, ensure_ascii=False),
+        preview = obj.preview_json or {}
+        rows = preview.get("preview_rows", [])
+        return render_to_string(
+            "admin/catalog/budgetimportjob/_preview_rows.html",
+            {
+                "rows": rows,
+                "rows_total": preview.get("rows_total", len(rows)),
+            },
         )
 
     @admin.display(description="Validacoes/erros do preview")
     def preview_errors_display(self, obj: BudgetImportJob):
         errors = (obj.preview_json or {}).get("errors", [])
-        return format_html(
-            "<pre>{}</pre>",
-            json.dumps(errors, indent=2, ensure_ascii=False),
+        return render_to_string(
+            "admin/catalog/budgetimportjob/_preview_errors.html",
+            {"errors": errors},
         )
 
     @admin.display(description="Resumo da aplicacao")
     def summary_display(self, obj: BudgetImportJob):
-        return format_html(
-            "<pre>{}</pre>",
-            json.dumps(obj.summary_json or {}, indent=2, ensure_ascii=False),
+        summary = obj.summary_json or {}
+        has_counts = any(key in summary for key in ("created", "updated", "deactivated", "skipped"))
+        return render_to_string(
+            "admin/catalog/budgetimportjob/_summary_table.html",
+            {
+                "summary": summary,
+                "has_counts": has_counts,
+            },
         )

@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.forms.models import BaseInlineFormSet
 
 from catalog.models import BudgetImportMode, BudgetItem, BudgetItemAdditionalMaterial
+from catalog.services.budget_import import MAX_CSV_BYTES
 from core.models import Project
 
 
@@ -18,6 +19,14 @@ class BudgetImportUploadForm(forms.Form):
     )
     csv_file = forms.FileField(required=True)
 
+    def clean_csv_file(self):
+        csv_file = self.cleaned_data["csv_file"]
+        if getattr(csv_file, "size", 0) > MAX_CSV_BYTES:
+            raise ValidationError(
+                f"Arquivo CSV excede o limite de {MAX_CSV_BYTES // (1024 * 1024)} MB."
+            )
+        return csv_file
+
 
 class BudgetItemAdditionalMaterialForm(forms.ModelForm):
     class Meta:
@@ -32,9 +41,13 @@ class BudgetItemAdditionalMaterialForm(forms.ModelForm):
             self.instance.parent_item = parent_item
         queryset = BudgetItem.objects.none()
 
-        if parent_item and parent_item.pk:
+        if parent_item and parent_item.pk and not parent_item.is_supply:
             queryset = (
-                BudgetItem.objects.filter(project_id=parent_item.project_id, is_active=True)
+                BudgetItem.objects.filter(
+                    project_id=parent_item.project_id,
+                    is_active=True,
+                    is_supply=False,
+                )
                 .exclude(pk=parent_item.pk)
                 .select_related("project", "unit")
                 .order_by("eap_code", "description")

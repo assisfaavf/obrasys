@@ -1,5 +1,89 @@
 {% extends "admin/change_form.html" %}
 
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    .budget-import-table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin-top: 4px;
+    }
+    .budget-import-meta {
+      margin: 0 0 6px;
+      font-size: 12px;
+      color: var(--body-quiet-color, #666);
+    }
+    .budget-import-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      background: var(--body-bg, #fff);
+      border: 1px solid var(--hairline-color, #ddd);
+    }
+    .budget-import-table th,
+    .budget-import-table td {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--hairline-color, #e5e5e5);
+      text-align: left;
+      vertical-align: top;
+    }
+    .budget-import-table thead th {
+      background: var(--darkened-bg, #f8f8f8);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .budget-import-table th.col-num,
+    .budget-import-table td.col-num {
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .budget-import-table tbody tr.is-invalid {
+      background: rgba(220, 53, 69, 0.08);
+    }
+    .budget-import-summary-table {
+      max-width: 520px;
+    }
+    .budget-import-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .budget-import-badge.is-ok {
+      background: rgba(25, 135, 84, 0.16);
+      color: #146c43;
+    }
+    .budget-import-badge.is-err {
+      background: rgba(220, 53, 69, 0.16);
+      color: #b02a37;
+    }
+    .budget-import-row-errors {
+      margin-top: 4px;
+      font-size: 12px;
+      color: #b02a37;
+    }
+    .budget-import-error-banner {
+      margin: 0 0 8px;
+      padding: 8px 10px;
+      border-radius: 4px;
+      background: rgba(220, 53, 69, 0.12);
+      color: #b02a37;
+    }
+    .budget-import-ok-text {
+      margin: 4px 0;
+      color: #146c43;
+      font-weight: 500;
+    }
+    .budget-import-empty {
+      margin: 4px 0;
+      color: var(--body-quiet-color, #666);
+    }
+  </style>
+{% endblock %}
+
 {% block object-tools-items %}
   {% if can_apply_import %}
     <li>

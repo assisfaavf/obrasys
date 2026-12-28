@@ -35,6 +35,20 @@ HEADER_SYNONYMS = {
 
 PRICE_FIELDS = {"pu_material", "pu_labor"}
 IMPORT_TEMPLATE_NAME = "modelo_importacao_itens_contrato.csv"
+MAX_CSV_BYTES = 5 * 1024 * 1024
+MAX_CSV_ROWS = 10_000
+
+FIELD_MAX_LENGTHS = {
+    "eap_code": 40,
+    "description": 255,
+    "unit": 20,
+}
+
+DECIMAL_FIELD_LIMITS = {
+    "qty_contracted": (Decimal("0.001"), Decimal("100000000000"), 3),
+    "pu_material": (Decimal("0.0001"), Decimal("10000000000"), 4),
+    "pu_labor": (Decimal("0.0001"), Decimal("10000000000"), 4),
+}
 
 
 def normalize_header(value: str) -> str:
@@ -53,35 +67,35 @@ def parse_decimal(raw_value: str, *, empty_is_zero: bool) -> Decimal:
             return Decimal("0")
         raise ValueError("valor vazio")
 
-    value = value.replace(" ", "")
+    value = value.replace(" ", "").replace("\u00a0", "")
     has_comma = "," in value
     has_dot = "." in value
 
     if has_comma and has_dot:
         if value.rfind(",") > value.rfind("."):
-            value = value.replace(".", "").replace(",", ".")
+            integer_part, _, fractional_part = value.partition(",")
+            if "," in fractional_part or not re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+", integer_part):
+                raise ValueError(f"valor numerico invalido: {raw_value!r}")
+            value = f"{integer_part.replace('.', '')}.{fractional_part}"
         else:
-            value = value.replace(",", "")
+            integer_part, _, fractional_part = value.partition(".")
+            if "." in fractional_part or not re.fullmatch(r"-?\d{1,3}(?:,\d{3})+", integer_part):
+                raise ValueError(f"valor numerico invalido: {raw_value!r}")
+            value = f"{integer_part.replace(',', '')}.{fractional_part}"
     elif has_comma:
         if value.count(",") > 1:
+            if not re.fullmatch(r"-?\d{1,3}(?:,\d{3})+", value):
+                raise ValueError(f"valor numerico invalido: {raw_value!r}")
             value = value.replace(",", "")
         else:
-            comma_index = value.rfind(",")
-            digits_after = len(value) - comma_index - 1
-            if digits_after == 3 and len(value[:comma_index].replace("-", "")) >= 1:
-                value = value.replace(",", "")
-            else:
-                value = value.replace(",", ".")
+            value = value.replace(",", ".")
     elif has_dot:
         if value.count(".") > 1:
+            if not re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+", value):
+                raise ValueError(f"valor numerico invalido: {raw_value!r}")
             value = value.replace(".", "")
-        else:
-            dot_index = value.rfind(".")
-            digits_after = len(value) - dot_index - 1
-            if digits_after == 3 and len(value[:dot_index].replace("-", "")) >= 1:
-                value = value.replace(".", "")
 
-    if not re.fullmatch(r"-?\d+(\.\d+)?", value):
+    if not re.fullmatch(r"-?\d+(?:\.\d+)?", value):
         raise ValueError(f"valor numerico invalido: {raw_value!r}")
 
     try:
@@ -91,12 +105,12 @@ def parse_decimal(raw_value: str, *, empty_is_zero: bool) -> Decimal:
 
 
 def _decode_csv_content(csv_content: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+    for encoding in ("utf-8-sig", "utf-8"):
         try:
             return csv_content.decode(encoding)
         except UnicodeDecodeError:
             continue
-    raise ValueError("nao foi possivel decodificar o CSV")
+    return csv_content.decode("latin-1")
 
 
 def _detect_dialect(csv_text: str) -> csv.Dialect:
@@ -123,6 +137,9 @@ def _build_field_mapping(fieldnames: list[str]) -> tuple[dict[str, str], list[st
 
 
 def build_preview_data(csv_content: bytes) -> dict:
+    if len(csv_content) > MAX_CSV_BYTES:
+        raise ValueError(f"arquivo CSV excede o limite de {MAX_CSV_BYTES // (1024 * 1024)} MB")
+
     csv_text = _decode_csv_content(csv_content)
     dialect = _detect_dialect(csv_text)
     reader = csv.DictReader(io.StringIO(csv_text), dialect=dialect)
@@ -143,8 +160,12 @@ def build_preview_data(csv_content: bytes) -> dict:
 
     preview_rows = []
     normalized_rows = []
+    seen_eap_codes: dict[str, int] = {}
 
     for line_number, row in enumerate(reader, start=2):
+        if len(normalized_rows) >= MAX_CSV_ROWS:
+            raise ValueError(f"arquivo CSV excede o limite de {MAX_CSV_ROWS} linhas")
+
         normalized_row = {
             "line_number": line_number,
             "eap_code": "",
@@ -174,10 +195,31 @@ def build_preview_data(csv_content: bytes) -> dict:
 
         if not eap_code:
             normalized_row["errors"].append("eap_code obrigatorio")
+        else:
+            if len(eap_code) > FIELD_MAX_LENGTHS["eap_code"]:
+                normalized_row["errors"].append(
+                    f"eap_code excede {FIELD_MAX_LENGTHS['eap_code']} caracteres"
+                )
+            if eap_code in seen_eap_codes:
+                normalized_row["errors"].append(
+                    f"eap_code duplicado no CSV (primeira ocorrencia na linha {seen_eap_codes[eap_code]})"
+                )
+            else:
+                seen_eap_codes[eap_code] = line_number
+
         if not description:
             normalized_row["errors"].append("description obrigatorio")
+        elif len(description) > FIELD_MAX_LENGTHS["description"]:
+            normalized_row["errors"].append(
+                f"description excede {FIELD_MAX_LENGTHS['description']} caracteres"
+            )
+
         if not unit_code:
             normalized_row["errors"].append("unit obrigatorio")
+        elif len(unit_code) > FIELD_MAX_LENGTHS["unit"]:
+            normalized_row["errors"].append(
+                f"unit excede {FIELD_MAX_LENGTHS['unit']} caracteres"
+            )
 
         for field in ("qty_contracted", "pu_material", "pu_labor"):
             raw_value = row.get(mapped_fields[field], "")
@@ -189,6 +231,14 @@ def build_preview_data(csv_content: bytes) -> dict:
 
             if parsed_value < 0:
                 normalized_row["errors"].append(f"{field} deve ser >= 0")
+            else:
+                quantum, max_exclusive, max_scale = DECIMAL_FIELD_LIMITS[field]
+                if parsed_value >= max_exclusive:
+                    normalized_row["errors"].append(f"{field} excede o limite numerico permitido")
+                elif parsed_value != parsed_value.quantize(quantum):
+                    normalized_row["errors"].append(
+                        f"{field} excede {max_scale} casas decimais"
+                    )
             normalized_row[field] = str(parsed_value)
 
         normalized_row["valid"] = not normalized_row["errors"]
@@ -239,30 +289,45 @@ def create_preview_job(*, project, mode: str, original_filename: str, csv_conten
     )
 
 
+class _ApplyPreconditionError(ValueError):
+    """Raised when a job fails pre-apply checks and must keep its current status."""
+
+
 def apply_import_job(job: BudgetImportJob) -> dict:
     try:
-        if job.status != BudgetImportJobStatus.PREVIEW:
-            raise ValueError("somente imports em PREVIEW podem ser aplicados")
-
-        preview_json = job.preview_json or {}
-        if preview_json.get("has_fatal_errors"):
-            raise ValueError("preview contem erros fatais de cabecalho")
-
-        normalized_rows = preview_json.get("normalized_rows") or []
-        if not isinstance(normalized_rows, list):
-            raise ValueError("preview invalido: normalized_rows ausente")
-
-        summary = {
-            "created": 0,
-            "updated": 0,
-            "deactivated": 0,
-            "skipped": 0,
-            "errors": [],
-        }
-
-        imported_codes = set()
-
         with transaction.atomic():
+            locked_job = BudgetImportJob.objects.select_for_update().get(pk=job.pk)
+            if locked_job.status != BudgetImportJobStatus.PREVIEW:
+                raise _ApplyPreconditionError("somente imports em PREVIEW podem ser aplicados")
+
+            preview_json = locked_job.preview_json or {}
+            if preview_json.get("has_fatal_errors"):
+                raise _ApplyPreconditionError("preview contem erros fatais de cabecalho")
+
+            normalized_rows = preview_json.get("normalized_rows")
+            if not isinstance(normalized_rows, list):
+                raise _ApplyPreconditionError("preview invalido: normalized_rows ausente")
+
+            if locked_job.mode not in {
+                BudgetImportMode.CREATE_ONLY,
+                BudgetImportMode.UPSERT_BY_EAP,
+                BudgetImportMode.REPLACE_ALL,
+            }:
+                raise _ApplyPreconditionError(f"modo de importacao invalido: {locked_job.mode}")
+
+            valid_rows = [row for row in normalized_rows if not row.get("errors")]
+            if locked_job.mode == BudgetImportMode.REPLACE_ALL and not valid_rows:
+                raise _ApplyPreconditionError("nenhuma linha valida para aplicar no modo REPLACE_ALL")
+
+            summary = {
+                "created": 0,
+                "updated": 0,
+                "deactivated": 0,
+                "skipped": 0,
+                "errors": [],
+            }
+            imported_codes = set()
+
             for row in normalized_rows:
                 line_number = row.get("line_number", 0)
                 row_errors = row.get("errors", [])
@@ -290,46 +355,51 @@ def apply_import_job(job: BudgetImportJob) -> dict:
                     "is_active": True,
                 }
 
-                if job.mode == BudgetImportMode.CREATE_ONLY:
-                    if BudgetItem.objects.filter(project=job.project, eap_code=eap_code).exists():
+                if locked_job.mode == BudgetImportMode.CREATE_ONLY:
+                    if BudgetItem.objects.filter(project=locked_job.project, eap_code=eap_code).exists():
                         summary["skipped"] += 1
                         continue
-                    BudgetItem.objects.create(project=job.project, eap_code=eap_code, **defaults)
+                    BudgetItem.objects.create(project=locked_job.project, eap_code=eap_code, **defaults)
                     summary["created"] += 1
                     continue
 
-                if job.mode in {BudgetImportMode.UPSERT_BY_EAP, BudgetImportMode.REPLACE_ALL}:
-                    _, created = BudgetItem.objects.update_or_create(
-                        project=job.project,
-                        eap_code=eap_code,
-                        defaults=defaults,
-                    )
-                    if created:
-                        summary["created"] += 1
-                    else:
-                        summary["updated"] += 1
-                    continue
+                _, created = BudgetItem.objects.update_or_create(
+                    project=locked_job.project,
+                    eap_code=eap_code,
+                    defaults=defaults,
+                )
+                if created:
+                    summary["created"] += 1
+                else:
+                    summary["updated"] += 1
 
-                raise ValueError(f"modo de importacao invalido: {job.mode}")
-
-            if job.mode == BudgetImportMode.REPLACE_ALL:
+            if locked_job.mode == BudgetImportMode.REPLACE_ALL:
                 deactivated_count = (
-                    BudgetItem.objects.filter(project=job.project, is_active=True)
+                    BudgetItem.objects.filter(project=locked_job.project, is_active=True)
                     .exclude(eap_code__in=imported_codes)
                     .update(is_active=False)
                 )
                 summary["deactivated"] = deactivated_count
 
-            job.summary_json = summary
-            job.status = BudgetImportJobStatus.APPLIED
-            job.save(update_fields=["summary_json", "status"])
+            locked_job.summary_json = summary
+            locked_job.status = BudgetImportJobStatus.APPLIED
+            locked_job.save(update_fields=["summary_json", "status"])
 
+        job.summary_json = summary
+        job.status = BudgetImportJobStatus.APPLIED
         return summary
+    except _ApplyPreconditionError:
+        raise
     except Exception as exc:
-        job.status = BudgetImportJobStatus.ERROR
-        job.summary_json = {
-            **(job.summary_json or {}),
-            "error_message": str(exc),
-        }
-        job.save(update_fields=["summary_json", "status"])
+        with transaction.atomic():
+            locked_job = BudgetImportJob.objects.select_for_update().get(pk=job.pk)
+            if locked_job.status == BudgetImportJobStatus.PREVIEW:
+                locked_job.status = BudgetImportJobStatus.ERROR
+                locked_job.summary_json = {
+                    **(locked_job.summary_json or {}),
+                    "error_message": str(exc),
+                }
+                locked_job.save(update_fields=["summary_json", "status"])
+                job.status = locked_job.status
+                job.summary_json = locked_job.summary_json
         raise
