@@ -268,18 +268,20 @@ def measure_withdrawal_item(
 
 
 @transaction.atomic
-def unlink_issue_allocation(allocation):
+def unlink_issue_allocation(allocation, user=None):
     history = draft_history(allocation.history_id)
     _lock_issue_item(allocation.item_id)
     StockIssueAllocation.objects.filter(pk=allocation.pk).delete()
     from stock.measurement_posting import synchronize_measurement_stock
 
-    synchronize_measurement_stock(history.line)
+    synchronize_measurement_stock(history.line, user=user)
 
 
 @transaction.atomic
 def return_issue_item(item_id, request_id, quantity, reason, user):
     item = _lock_issue_item(item_id)
+    if not item.issue.location.is_active:
+        raise ValidationError("O almoxarifado desta saída está inativo e não aceita devoluções.")
     _check_quantity(quantity, "a devolução")
     reason = reason.strip()
     if not reason:

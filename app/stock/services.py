@@ -73,10 +73,32 @@ def register_stock_movement(
         if target_material is not None and target_material.unit_id != material.unit_id:
             raise ValidationError("O material do destino deve usar a mesma unidade de estoque.")
 
-    balance, _ = (
-        StockBalance.objects.select_for_update()
-        .get_or_create(material=material, location=location, defaults={"quantity": Decimal("0")})
-    )
+    if movement_type == StockMovementType.TRANSFER:
+        dest_material = target_material or material
+        lock_specs = sorted(
+            [
+                ("origin", location.id, material.id, location, material),
+                ("target", target_location.id, dest_material.id, target_location, dest_material),
+            ],
+            key=lambda entry: (entry[1], entry[2], entry[0]),
+        )
+        locked_balances = {}
+        for role, _loc_id, _mat_id, loc_obj, mat_obj in lock_specs:
+            bal, _ = (
+                StockBalance.objects.select_for_update()
+                .get_or_create(material=mat_obj, location=loc_obj, defaults={"quantity": Decimal("0")})
+            )
+            locked_balances[role] = bal
+
+        balance = locked_balances["origin"]
+        target_balance = locked_balances["target"]
+    else:
+        balance, _ = (
+            StockBalance.objects.select_for_update()
+            .get_or_create(material=material, location=location, defaults={"quantity": Decimal("0")})
+        )
+        target_balance = None
+
     new_quantity = calculate_balance_after(
         current_quantity=balance.quantity,
         movement_type=movement_type,
@@ -88,11 +110,7 @@ def register_stock_movement(
     balance.quantity = new_quantity
     balance.save(update_fields=["quantity", "updated_at"])
 
-    if movement_type == StockMovementType.TRANSFER:
-        target_balance, _ = (
-            StockBalance.objects.select_for_update()
-            .get_or_create(material=target_material or material, location=target_location, defaults={"quantity": Decimal("0")})
-        )
+    if movement_type == StockMovementType.TRANSFER and target_balance is not None:
         target_balance.quantity = _q_qty(target_balance.quantity + quantity)
         target_balance.save(update_fields=["quantity", "updated_at"])
 

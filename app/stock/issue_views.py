@@ -219,7 +219,7 @@ def measurement_issues_view(request, measurement_id, project_id=None):
             raise PermissionDenied()
         allocation = get_object_or_404(StockIssueAllocation, pk=allocation_id, history__line__period=period)
         try:
-            unlink_issue_allocation(allocation)
+            unlink_issue_allocation(allocation, user=request.user)
         except ValidationError as exc:
             messages.error(request, " ".join(exc.messages))
         else:

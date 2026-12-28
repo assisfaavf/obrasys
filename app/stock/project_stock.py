@@ -161,7 +161,13 @@ def _manual_movement(project, values, user):
         return previous
     material, quantity = values["material"], values["quantity"]
     if target:
-        quantity = validate_stock_transfer(material=material, origin=locked[origin.pk], destination=locked[target.pk], quantity=quantity)
+        quantity = validate_stock_transfer(
+            material=material,
+            origin=locked[origin.pk],
+            destination=locked[target.pk],
+            quantity=quantity,
+            target_material=values["target_material"],
+        )
     return register_stock_movement(
         material=material, location=locked[origin.pk], movement_type=values["movement_type"], quantity=quantity,
         target_location=locked[target.pk] if target else None, target_material=values["target_material"],

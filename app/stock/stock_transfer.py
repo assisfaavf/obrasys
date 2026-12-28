@@ -30,6 +30,7 @@ def validate_stock_transfer(
     origin: StockLocation,
     destination: StockLocation,
     quantity,
+    target_material: Material | None = None,
 ) -> Decimal:
     if not material:
         raise ValidationError("Material obrigatorio.")
@@ -43,6 +44,13 @@ def validate_stock_transfer(
         raise ValidationError("Local de origem deve estar ativo.")
     if not destination.is_active:
         raise ValidationError("Local de destino deve estar ativo.")
+    if target_material is not None:
+        if target_material.project_id != destination.project_id:
+            raise ValidationError("Material de destino deve pertencer ao catalogo do local de destino.")
+        if target_material.unit_id != material.unit_id:
+            raise ValidationError("Material de destino deve usar a mesma unidade de estoque.")
+    elif material.project_id is not None and destination.project_id != material.project_id:
+        raise ValidationError("Material vinculado a uma obra nao pode ser transferido para outro catalogo.")
 
     quantity = q_qty(quantity)
     if quantity <= 0:

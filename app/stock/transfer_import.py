@@ -1,12 +1,10 @@
-import csv
-import io
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
-from openpyxl import load_workbook
 
 from stock.models import (
     Material,
@@ -20,12 +18,13 @@ from stock.models import (
 )
 from stock.purchase_import import normalize_description
 from stock.services import register_stock_movement
+from stock.spreadsheet_utils import parse_spreadsheet_decimal, read_csv_dict_rows, read_xlsx_dict_rows
 
 QTY_Q = Decimal("0.001")
 
 COLUMN_ALIASES = {
-    "code": {"codigo", "codigo item", "cod", "cod item", "item", "sku", "material codigo"},
-    "description": {"descricao", "produto", "material", "nome", "item descricao"},
+    "code": {"codigo", "codigo item", "cod", "cod item", "sku", "material codigo"},
+    "description": {"descricao", "produto", "material", "item", "nome", "item descricao"},
     "brand": {"marca", "fabricante", "fab"},
     "unit": {"unidade", "un", "und", "um"},
     "quantity": {"quantidade", "qtd", "qtde", "qty"},
@@ -35,9 +34,20 @@ COLUMN_ALIASES = {
 INDIVISIBLE_UNITS = {"un", "unidade", "vara", "lata", "peca", "pc", "pç", "cx"}
 
 
+def _sync_transfer_fields(target, source, fields: tuple[str, ...]) -> None:
+    if target is source:
+        return
+    for field in fields:
+        setattr(target, field, getattr(source, field))
+
+
+@transaction.atomic
 def parse_stock_transfer_file(transfer_import: StockTransferImport) -> list[StockTransferImportItem]:
-    transfer_import = StockTransferImport.objects.select_related("origin_location", "destination_location").get(
-        pk=transfer_import.pk
+    original_transfer = transfer_import
+    transfer_import = (
+        StockTransferImport.objects.select_for_update(of=("self",))
+        .select_related("origin_location", "destination_location")
+        .get(pk=transfer_import.pk)
     )
     if transfer_import.status == StockTransferImportStatus.CONFIRMED:
         raise ValidationError("Transferencia confirmada nao pode ser relida.")
@@ -49,8 +59,9 @@ def parse_stock_transfer_file(transfer_import: StockTransferImport) -> list[Stoc
     rows = _read_rows(transfer_import)
     StockTransferImportItem.objects.filter(transfer_import=transfer_import).delete()
     created_items: list[StockTransferImportItem] = []
+    reserved_by_material: dict[int, Decimal] = {}
     for row_number, row in rows:
-        item = _item_from_row(transfer_import, row_number, row)
+        item = _item_from_row(transfer_import, row_number, row, reserved_by_material=reserved_by_material)
         item.save()
         created_items.append(item)
 
@@ -71,21 +82,33 @@ def parse_stock_transfer_file(transfer_import: StockTransferImport) -> list[Stoc
             "updated_at",
         ]
     )
+    _sync_transfer_fields(
+        original_transfer,
+        transfer_import,
+        ("status", "processed_at", "total_rows", "total_valid_items", "total_error_items", "updated_at"),
+    )
     return created_items
 
 
+@transaction.atomic
 def prepare_stock_transfer_items(transfer_import: StockTransferImport) -> list[StockTransferImportItem]:
-    transfer_import = StockTransferImport.objects.get(pk=transfer_import.pk)
+    original_transfer = transfer_import
+    transfer_import = (
+        StockTransferImport.objects.select_for_update(of=("self",))
+        .select_related("origin_location", "destination_location")
+        .get(pk=transfer_import.pk)
+    )
     if transfer_import.status == StockTransferImportStatus.CONFIRMED:
         raise ValidationError("Transferencia ja confirmada.")
     if transfer_import.status == StockTransferImportStatus.CANCELLED:
         raise ValidationError("Transferencia cancelada nao pode ser revalidada.")
     items: list[StockTransferImportItem] = []
+    reserved_by_material: dict[int, Decimal] = {}
     for item in transfer_import.items.select_related("material").order_by("row_number"):
         if item.status == StockTransferImportItemStatus.IGNORED:
             items.append(item)
             continue
-        _validate_item(item)
+        _validate_item(item, reserved_by_material=reserved_by_material)
         item.save()
         items.append(item)
     _refresh_batch_counters(transfer_import)
@@ -104,31 +127,55 @@ def prepare_stock_transfer_items(transfer_import: StockTransferImport) -> list[S
             "updated_at",
         ]
     )
+    _sync_transfer_fields(
+        original_transfer,
+        transfer_import,
+        ("status", "processed_at", "total_valid_items", "total_error_items", "updated_at"),
+    )
     return items
 
 
+def _eligible_transfer_materials(transfer_import: StockTransferImport):
+    origin = getattr(transfer_import, "origin_location", None)
+    origin_project_id = getattr(origin, "project_id", None) if origin else None
+    if origin_project_id is None:
+        return Material.objects.filter(is_active=True, project__isnull=True)
+    return Material.objects.filter(
+        Q(project_id=origin_project_id) | Q(project__isnull=True),
+        is_active=True,
+    ).order_by("-project_id", "id")
+
+
 def match_transfer_item_material(item: StockTransferImportItem) -> Material | None:
+    candidates = _eligible_transfer_materials(item.transfer_import)
     if item.original_code:
-        material = Material.objects.filter(code__iexact=item.original_code, is_active=True).first()
+        material = candidates.filter(code__iexact=item.original_code).first()
         if material:
             return material
 
     if item.original_description:
-        material = Material.objects.filter(name__iexact=item.original_description, is_active=True).first()
+        material = candidates.filter(name__iexact=item.original_description).first()
         if material:
             return material
 
         normalized = normalize_description(item.original_description)
-        alias = (
-            MaterialAlias.objects.select_related("material")
-            .filter(normalized_alias=normalized, material__is_active=True)
-            .order_by("id")
-            .first()
+        origin = getattr(item.transfer_import, "origin_location", None)
+        origin_project_id = getattr(origin, "project_id", None) if origin else None
+        alias_qs = MaterialAlias.objects.select_related("material").filter(
+            normalized_alias=normalized,
+            material__is_active=True,
         )
+        if origin_project_id is None:
+            alias_qs = alias_qs.filter(material__project__isnull=True)
+        else:
+            alias_qs = alias_qs.filter(
+                Q(material__project_id=origin_project_id) | Q(material__project__isnull=True)
+            )
+        alias = alias_qs.order_by("id").first()
         if alias:
             return alias.material
 
-        for material in Material.objects.filter(is_active=True).only("id", "name"):
+        for material in candidates.only("id", "name", "project_id"):
             if normalize_description(material.name) == normalized:
                 return material
 
@@ -173,6 +220,7 @@ def validate_stock_transfer_import(transfer_import: StockTransferImport) -> list
 
 @transaction.atomic
 def confirm_stock_transfer_import(transfer_import: StockTransferImport, user=None) -> list[StockTransferImportItem]:
+    original_transfer = transfer_import
     transfer_import = (
         StockTransferImport.objects.select_for_update(of=("self",))
         .select_related("origin_location", "destination_location")
@@ -223,20 +271,33 @@ def confirm_stock_transfer_import(transfer_import: StockTransferImport, user=Non
     transfer_import.confirmed_at = timezone.now()
     transfer_import.total_transferred_items = len(confirmed_items)
     transfer_import.save(update_fields=["status", "confirmed_at", "total_transferred_items", "updated_at"])
+    _sync_transfer_fields(
+        original_transfer,
+        transfer_import,
+        ("status", "confirmed_at", "total_transferred_items", "total_valid_items", "total_error_items", "processed_at", "updated_at"),
+    )
     return confirmed_items
 
 
 @transaction.atomic
 def cancel_stock_transfer_import(transfer_import: StockTransferImport) -> StockTransferImport:
+    original_transfer = transfer_import
     transfer_import = StockTransferImport.objects.select_for_update(of=("self",)).get(pk=transfer_import.pk)
     if transfer_import.status == StockTransferImportStatus.CONFIRMED:
         raise ValidationError("Transferencia confirmada nao pode ser cancelada nesta etapa.")
     transfer_import.status = StockTransferImportStatus.CANCELLED
     transfer_import.save(update_fields=["status", "updated_at"])
+    _sync_transfer_fields(original_transfer, transfer_import, ("status", "updated_at"))
     return transfer_import
 
 
-def _item_from_row(transfer_import: StockTransferImport, row_number: int, row: dict[str, str]) -> StockTransferImportItem:
+def _item_from_row(
+    transfer_import: StockTransferImport,
+    row_number: int,
+    row: dict[str, str],
+    *,
+    reserved_by_material: dict[int, Decimal] | None = None,
+) -> StockTransferImportItem:
     quantity = _parse_decimal(row.get("quantity", ""))
     item = StockTransferImportItem(
         transfer_import=transfer_import,
@@ -251,11 +312,15 @@ def _item_from_row(transfer_import: StockTransferImport, row_number: int, row: d
         note=row.get("note", ""),
     )
     item.material = match_transfer_item_material(item)
-    _validate_item(item)
+    _validate_item(item, reserved_by_material=reserved_by_material)
     return item
 
 
-def _validate_item(item: StockTransferImportItem) -> None:
+def _validate_item(
+    item: StockTransferImportItem,
+    *,
+    reserved_by_material: dict[int, Decimal] | None = None,
+) -> None:
     if item.status == StockTransferImportItemStatus.IGNORED:
         item.error_message = ""
         return
@@ -264,6 +329,16 @@ def _validate_item(item: StockTransferImportItem) -> None:
     if not item.material_id:
         item.status = StockTransferImportItemStatus.PENDING_MATERIAL
         item.error_message = "Material nao identificado."
+        return
+
+    destination = getattr(item.transfer_import, "destination_location", None)
+    if (
+        item.material.project_id is not None
+        and destination is not None
+        and destination.project_id != item.material.project_id
+    ):
+        item.status = StockTransferImportItemStatus.PENDING_MATERIAL
+        item.error_message = "Material vinculado a uma obra nao pode ser transferido para outro catalogo."
         return
 
     quantity = item.confirmed_quantity if item.confirmed_quantity is not None else item.original_quantity
@@ -286,12 +361,17 @@ def _validate_item(item: StockTransferImportItem) -> None:
         location=item.transfer_import.origin_location,
     ).first()
     available = q_qty(balance.quantity if balance else Decimal("0"))
-    item.available_quantity = available
+    already_reserved = reserved_by_material.get(item.material_id, Decimal("0")) if reserved_by_material is not None else Decimal("0")
+    remaining = q_qty(max(available - already_reserved, Decimal("0")))
+    item.available_quantity = remaining
     item.confirmed_quantity = quantity
-    if available < quantity:
+    if remaining < quantity:
         item.status = StockTransferImportItemStatus.INSUFFICIENT_STOCK
-        item.error_message = f"Saldo insuficiente na origem. Disponivel: {available}. Solicitado: {quantity}."
+        item.error_message = f"Saldo insuficiente na origem. Disponivel: {remaining}. Solicitado: {quantity}."
         return
+
+    if reserved_by_material is not None:
+        reserved_by_material[item.material_id] = q_qty(already_reserved + quantity)
 
     item.status = StockTransferImportItemStatus.OK
     item.error_message = ""
@@ -323,34 +403,11 @@ def _read_rows(transfer_import: StockTransferImport) -> list[tuple[int, dict[str
 
 
 def _read_csv_rows(transfer_import: StockTransferImport) -> list[tuple[int, dict[str, str]]]:
-    transfer_import.original_file.open("rb")
-    try:
-        raw = transfer_import.original_file.read()
-    finally:
-        transfer_import.original_file.close()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    reader = csv.DictReader(io.StringIO(text))
-    return _normalize_dict_rows(list(reader), first_data_row=2)
+    return _normalize_dict_rows(read_csv_dict_rows(transfer_import.original_file), first_data_row=2)
 
 
 def _read_xlsx_rows(transfer_import: StockTransferImport) -> list[tuple[int, dict[str, str]]]:
-    transfer_import.original_file.open("rb")
-    try:
-        workbook = load_workbook(transfer_import.original_file, read_only=True, data_only=True)
-        sheet = workbook.active
-        rows = list(sheet.iter_rows(values_only=True))
-    finally:
-        transfer_import.original_file.close()
-    if not rows:
-        return []
-    headers = [str(value or "") for value in rows[0]]
-    dict_rows = []
-    for row in rows[1:]:
-        dict_rows.append({headers[index]: row[index] if index < len(row) else "" for index in range(len(headers))})
-    return _normalize_dict_rows(dict_rows, first_data_row=2)
+    return _normalize_dict_rows(read_xlsx_dict_rows(transfer_import.original_file), first_data_row=2)
 
 
 def _normalize_dict_rows(rows: list[dict], *, first_data_row: int) -> list[tuple[int, dict[str, str]]]:
@@ -375,17 +432,7 @@ def _canonical_column(column_name: str) -> str:
 
 
 def _parse_decimal(value) -> Decimal | None:
-    if value is None or str(value).strip() == "":
-        return None
-    text = str(value).strip()
-    if "," in text and "." in text:
-        text = text.replace(".", "").replace(",", ".")
-    elif "," in text:
-        text = text.replace(",", ".")
-    try:
-        return Decimal(text).quantize(QTY_Q)
-    except (InvalidOperation, ValueError):
-        return None
+    return parse_spreadsheet_decimal(value, places=QTY_Q)
 
 
 def q_qty(value) -> Decimal:
