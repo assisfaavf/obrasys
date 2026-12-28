@@ -27,10 +27,10 @@
           <td>{{ daily_log.log_date|date:"d/m/Y" }}</td>
           <td>{{ daily_log.responsible_name }}</td>
           <td>
-            {{ daily_log.team_entries.count }} equipe(s),
-            {{ daily_log.activity_entries.count }} atividade(s),
-            {{ daily_log.occurrences.count }} ocorrência(s),
-            {{ daily_log.material_entries.count }} material(is)
+            {{ daily_log.team_entries_count }} equipe(s),
+            {{ daily_log.activity_entries_count }} atividade(s),
+            {{ daily_log.occurrences_count }} ocorrência(s),
+            {{ daily_log.material_entries_count }} material(is)
           </td>
           <td><a href="{% url 'rdo:daily_log_detail' daily_log.id %}">Abrir</a></td>
         </tr>

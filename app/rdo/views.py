@@ -4,6 +4,8 @@ from pathlib import Path
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.db import transaction
+from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.forms.models import inlineformset_factory
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -68,12 +70,31 @@ MaterialEntryFormSet = inlineformset_factory(
 )
 
 
+def _subquery_count(model, fk_field: str):
+    return Coalesce(
+        Subquery(
+            model.objects.filter(**{fk_field: OuterRef("pk")})
+            .order_by()
+            .values(fk_field)
+            .annotate(total=Count("pk"))
+            .values("total")[:1],
+            output_field=IntegerField(),
+        ),
+        Value(0),
+    )
+
+
 @staff_member_required
 def rdo_project_list_view(request, project_id: int):
     project = get_object_or_404(Project.objects.select_related("client"), pk=project_id)
     daily_logs = (
         project.daily_work_logs.select_related("created_by")
-        .prefetch_related("team_entries", "activity_entries", "occurrences", "material_entries")
+        .annotate(
+            team_entries_count=_subquery_count(DailyWorkTeamEntry, "daily_log_id"),
+            activity_entries_count=_subquery_count(DailyWorkActivityEntry, "daily_log_id"),
+            occurrences_count=_subquery_count(DailyWorkOccurrence, "daily_log_id"),
+            material_entries_count=_subquery_count(DailyWorkMaterialEntry, "daily_log_id"),
+        )
         .order_by("-log_date", "-id")
     )
     return render(

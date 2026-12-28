@@ -444,6 +444,7 @@ def add_or_merge_contracted_line(
     use_additional_materials: bool = False,
     created_by=None,
     on_history_created=None,
+    defer_rebuild: bool = False,
 ) -> tuple[MeasurementLine, bool]:
     MeasurementPeriod.objects.select_for_update().get(pk=period.pk)
     if qty_period is None or qty_period <= 0:
@@ -490,13 +491,14 @@ def add_or_merge_contracted_line(
         )
         if on_history_created:
             on_history_created(history, None)
-        sync_generated_additional_lines(
-            parent_line=line,
-            application_date=application_date,
-            created_by=created_by,
-            history_delta_base_qty=qty_period if use_additional_materials else Decimal("0"),
-        )
-        line.refresh_from_db()
+        if not defer_rebuild:
+            sync_generated_additional_lines(
+                parent_line=line,
+                application_date=application_date,
+                created_by=created_by,
+                history_delta_base_qty=qty_period if use_additional_materials else Decimal("0"),
+            )
+            line.refresh_from_db()
         return line, False
 
     previous_quantity = existing_line.qty_period or Decimal("0")
@@ -528,13 +530,14 @@ def add_or_merge_contracted_line(
     )
     if on_history_created:
         on_history_created(history, previous_quantity)
-    sync_generated_additional_lines(
-        parent_line=existing_line,
-        application_date=application_date,
-        created_by=created_by,
-        history_delta_base_qty=qty_period if use_additional_materials else Decimal("0"),
-    )
-    existing_line.refresh_from_db()
+    if not defer_rebuild:
+        sync_generated_additional_lines(
+            parent_line=existing_line,
+            application_date=application_date,
+            created_by=created_by,
+            history_delta_base_qty=qty_period if use_additional_materials else Decimal("0"),
+        )
+        existing_line.refresh_from_db()
     return existing_line, True
 
 

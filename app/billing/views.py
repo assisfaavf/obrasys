@@ -46,9 +46,10 @@ from billing.services.measurement_lines import (
 from catalog.models import BudgetItemAdditionalMaterial
 from billing.services.measurement_calc import (
     compute_incc_factor,
+    compute_indexed_total,
     compute_period_totals,
     finalize_period,
-    get_item_cumulative,
+    get_items_cumulative_map,
     refresh_period_excess,
     update_financial_status,
 )
@@ -84,20 +85,6 @@ WORKFLOW_NOTE_FIELDS = {
     "workflow_reopen_finalized": "workflow_note",
     "workflow_return_finalized": "workflow_note",
 }
-
-
-def _compute_indexed_preview(
-    *,
-    total_material: Decimal,
-    total_labor: Decimal,
-    apply_to: str,
-    factor: Decimal,
-) -> Decimal:
-    if apply_to == AdjustmentApplyTo.MATERIAL:
-        return (total_material * factor) + total_labor
-    if apply_to == AdjustmentApplyTo.LABOR:
-        return total_material + (total_labor * factor)
-    return (total_material + total_labor) * factor
 
 
 def _build_additional_materials_map(items) -> dict[str, list[dict[str, str]]]:
@@ -643,9 +630,17 @@ def measurement_detail_view(request, measurement_id: int):
         if line.item_id:
             contracted_lines_by_item.setdefault(line.item_id, []).append(line)
 
+    contracted_items = list(contracted_form.fields["item"].queryset)
+    cumulative_item_ids = set(contracted_lines_by_item.keys()) | {item.id for item in contracted_items}
+    previous_by_item = get_items_cumulative_map(
+        period.project,
+        cumulative_item_ids,
+        period.number - 1,
+    )
+
     for item_id, item_lines in contracted_lines_by_item.items():
         first_line = item_lines[0]
-        previous = get_item_cumulative(period.project, item_id, period.number - 1)
+        previous = previous_by_item.get(item_id, Decimal("0"))
         contracted_qty = (first_line.item.qty_contracted or Decimal("0")) if first_line.item else Decimal("0")
         remaining = contracted_qty - previous
         total_effective = Decimal("0")
@@ -668,7 +663,7 @@ def measurement_detail_view(request, measurement_id: int):
             continue
         effective_qty = contracted_effective_by_line.get(line.id, Decimal("0"))
         excess_qty = contracted_excess_by_line.get(line.id, Decimal("0"))
-        previous = get_item_cumulative(period.project, line.item_id, period.number - 1)
+        previous = previous_by_item.get(line.item_id, Decimal("0"))
         accumulated = previous + period_effective_qty_by_item.get(line.item_id, Decimal("0"))
         contracted_qty = line.item.qty_contracted or Decimal("0")
         balance = contracted_qty - accumulated
@@ -696,15 +691,13 @@ def measurement_detail_view(request, measurement_id: int):
         )
 
     contracted_item_balances: dict[str, str] = {}
-    for item in contracted_form.fields["item"].queryset:
-        previous = get_item_cumulative(period.project, item.id, period.number - 1)
+    for item in contracted_items:
+        previous = previous_by_item.get(item.id, Decimal("0"))
         consumed_in_period = period_effective_qty_by_item.get(item.id, Decimal("0"))
         saldo_antes = (item.qty_contracted or Decimal("0")) - previous - consumed_in_period
         contracted_item_balances[str(item.id)] = str(max(saldo_antes, Decimal("0")))
 
-    contracted_item_additional_materials = _build_additional_materials_map(
-        contracted_form.fields["item"].queryset
-    )
+    contracted_item_additional_materials = _build_additional_materials_map(contracted_items)
     has_active_predefined_environments = (
         PredefinedEnvironment.objects.filter(
             project=period.project,
@@ -732,7 +725,7 @@ def measurement_detail_view(request, measurement_id: int):
     incc_error = ""
     try:
         incc_data = compute_incc_factor(period.project, period.ref_month)
-        indexed_preview = _compute_indexed_preview(
+        indexed_preview = compute_indexed_total(
             total_material=total_material,
             total_labor=total_labor,
             apply_to=incc_data["apply_to"],
@@ -806,8 +799,11 @@ def measurement_bulk_materials_add_view(request, measurement_id: int):
                             excess_justification=common_form.cleaned_data.get("excess_justification", ""),
                             use_additional_materials=False,
                             created_by=request.user,
+                            defer_rebuild=True,
                         )
                         created_count += 1
+                    if created_count > 0:
+                        rebuild_generated_additional_lines(period=period, created_by=request.user)
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)
@@ -874,8 +870,11 @@ def measurement_environment_materials_add_view(request, measurement_id: int):
                             excess_justification=common_form.cleaned_data.get("excess_justification", ""),
                             use_additional_materials=False,
                             created_by=request.user,
+                            defer_rebuild=True,
                         )
                         created_count += 1
+                    if created_count > 0:
+                        rebuild_generated_additional_lines(period=period, created_by=request.user)
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)

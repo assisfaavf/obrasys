@@ -13,7 +13,7 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.utils.exceptions import InvalidFileException
 
 from billing.models import MeasurementLineKind, MeasurementPeriod, WorkflowStatus
-from billing.services.measurement_calc import get_item_cumulative
+from billing.services.measurement_calc import get_items_cumulative_map
 from catalog.models import BudgetItem
 from core.models import ProjectStage
 from core.services import get_stage_prefix_from_eap
@@ -397,11 +397,15 @@ def _append_application_context(description: str, line) -> str:
 
 
 def _build_contract_progress(period: MeasurementPeriod, stage_context: dict) -> tuple[dict[str, dict], list[dict], list[dict]]:
-    lines = list(
-        period.lines.select_related("item", "item__unit", "location", "extra_unit")
-        .prefetch_related("histories")
-        .order_by("item_id", "id")
-    )
+    cache = getattr(period, "_prefetched_objects_cache", None)
+    if cache and "lines" in cache:
+        lines = sorted(period.lines.all(), key=lambda line: (line.item_id or 0, line.id))
+    else:
+        lines = list(
+            period.lines.select_related("item", "item__unit", "location", "extra_unit")
+            .prefetch_related("histories")
+            .order_by("item_id", "id")
+        )
 
     contracted_progress: dict[str, dict] = {}
     excess_entries: list[dict] = []
@@ -412,12 +416,18 @@ def _build_contract_progress(period: MeasurementPeriod, stage_context: dict) -> 
         if line.line_kind == MeasurementLineKind.CONTRACTED and line.item_id and line.item is not None:
             grouped_lines[line.item_id].append(line)
 
-    for item_lines in grouped_lines.values():
+    previous_by_item = get_items_cumulative_map(
+        period.project,
+        list(grouped_lines.keys()),
+        period.number - 1,
+    )
+
+    for item_id, item_lines in grouped_lines.items():
         first_line = item_lines[0]
         item = first_line.item
         stage_info = _resolve_stage_info(stage_context, item)
         stage_code = stage_info["code"]
-        previous = get_item_cumulative(period.project, item.id, period.number - 1)
+        previous = previous_by_item.get(item_id, Decimal("0"))
         remaining = (item.qty_contracted or Decimal("0")) - previous
         effective_total = Decimal("0")
 
@@ -581,6 +591,7 @@ def update_sienge_sheet_for_period(
     stage_context: dict | None = None,
     *,
     capacity_end: int | None = None,
+    contract_progress_data: tuple[dict[str, dict], list[dict], list[dict]] | None = None,
 ):
     stage_context = stage_context or _new_stage_context(project)
     contract_sheet = _find_contract_sheet(workbook)
@@ -601,7 +612,10 @@ def update_sienge_sheet_for_period(
         if eap_code not in (None, ""):
             row_by_eap[str(eap_code).strip()] = row
 
-    contracted_progress, extra_entries, excess_entries = _build_contract_progress(period, stage_context)
+    if contract_progress_data is None:
+        contracted_progress, extra_entries, excess_entries = _build_contract_progress(period, stage_context)
+    else:
+        contracted_progress, extra_entries, excess_entries = contract_progress_data
 
     _clear_measurement_sheet(target_sheet, capacity_end)
     target_sheet["H3"] = period.number
@@ -854,14 +868,16 @@ def _generate_workbook_for_periods(
         missing_eap_all: set[str] = set(overflow_items)
 
         for period in periods:
+            progress_data = _build_contract_progress(period, stage_context)
+            contracted_progress, _, _ = progress_data
             summary, extra_entries, excess_entries = update_sienge_sheet_for_period(
                 workbook,
                 project,
                 period,
                 stage_context,
                 capacity_end=capacity_end,
+                contract_progress_data=progress_data,
             )
-            contracted_progress, _, _ = _build_contract_progress(period, stage_context)
             summary["missing_eap_list"] = sorted(set(summary["missing_eap_list"]) | set(overflow_items))
             summary["missing_eap_count"] = len(summary["missing_eap_list"])
             period_summaries.append(

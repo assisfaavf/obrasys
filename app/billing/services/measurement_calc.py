@@ -32,26 +32,35 @@ def _format_br_decimal(value: Decimal, places: int = 2) -> str:
     return formatted.replace(",", "_").replace(".", ",").replace("_", ".")
 
 
-def get_item_cumulative(project, item_id: int, up_to_period_number: int) -> Decimal:
+def get_items_cumulative_map(project, item_ids, up_to_period_number: int) -> dict[int, Decimal]:
     if up_to_period_number <= 0:
-        return Decimal("0")
+        return {}
+    normalized_ids = [item_id for item_id in set(item_ids) if item_id]
+    if not normalized_ids:
+        return {}
 
     effective_qty_expr = ExpressionWrapper(
         F("qty_period") - Coalesce(F("excess_qty"), Value(Decimal("0"))),
         output_field=DecimalField(max_digits=14, decimal_places=3),
     )
-    qty = (
+    rows = (
         MeasurementLine.objects.filter(
             period__project=project,
             line_kind=MeasurementLineKind.CONTRACTED,
-            item_id=item_id,
+            item_id__in=normalized_ids,
             period__number__lte=up_to_period_number,
         )
         .exclude(period__workflow_status=WorkflowStatus.CANCELLED)
-        .aggregate(total=Coalesce(Sum(effective_qty_expr), Decimal("0")))
-        .get("total")
+        .values("item_id")
+        .annotate(total=Coalesce(Sum(effective_qty_expr), Decimal("0")))
     )
-    return qty or Decimal("0")
+    return {row["item_id"]: (row["total"] or Decimal("0")) for row in rows}
+
+
+def get_item_cumulative(project, item_id: int, up_to_period_number: int) -> Decimal:
+    if up_to_period_number <= 0 or not item_id:
+        return Decimal("0")
+    return get_items_cumulative_map(project, [item_id], up_to_period_number).get(item_id, Decimal("0"))
 
 
 def split_contracted_and_excess(line: MeasurementLine) -> tuple[Decimal, Decimal, Decimal]:
@@ -95,9 +104,19 @@ def refresh_period_excess(period_id: int) -> None:
             continue
         grouped.setdefault(line.item_id, []).append(line)
 
+    if not grouped:
+        return
+
+    sample_period = lines[0].period
+    previous_by_item = get_items_cumulative_map(
+        sample_period.project,
+        list(grouped.keys()),
+        sample_period.number - 1,
+    )
+
     for item_id, item_lines in grouped.items():
         first_line = item_lines[0]
-        previous = get_item_cumulative(first_line.period.project, item_id, first_line.period.number - 1)
+        previous = previous_by_item.get(item_id, Decimal("0"))
         contracted_qty = (first_line.item.qty_contracted or Decimal("0")) if first_line.item else Decimal("0")
         remaining = contracted_qty - previous
 
@@ -254,7 +273,7 @@ def validate_finalize(period_id: int) -> list[str]:
     return errors
 
 
-def _compute_indexed_total(
+def compute_indexed_total(
     *,
     total_material: Decimal,
     total_labor: Decimal,
@@ -268,6 +287,9 @@ def _compute_indexed_total(
     else:
         indexed = (total_material + total_labor) * factor
     return _q_money(indexed)
+
+
+_compute_indexed_total = compute_indexed_total
 
 
 def finalize_period(period_id: int, user=None):
