@@ -65,8 +65,11 @@ class BudgetItem(models.Model):
         ):
             raise ValidationError("Remova o item dos ambientes e materiais adicionais antes de classificá-lo como insumo.")
         if self.pk and self.measurement_lines.exists():
-            previous = BudgetItem.objects.get(pk=self.pk)
-            if previous.is_supply != self.is_supply or (previous.is_supply and previous.discipline_id != self.discipline_id):
+            previous = BudgetItem.objects.filter(pk=self.pk).first()
+            if previous and (
+                previous.is_supply != self.is_supply
+                or (previous.is_supply and previous.discipline_id != self.discipline_id)
+            ):
                 raise ValidationError("A classificação e a disciplina de um insumo já medido devem ser preservadas.")
 
     def save(self, *args, **kwargs):
@@ -97,6 +100,14 @@ class BudgetItemAdditionalMaterial(models.Model):
             models.UniqueConstraint(
                 fields=["parent_item", "additional_item"],
                 name="uniq_budget_additional_material",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(parent_item=models.F("additional_item")),
+                name="chk_budget_additional_not_self",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity_per_unit__gt=0),
+                name="chk_budget_additional_qty_gt_zero",
             ),
         ]
         ordering = ["parent_item_id", "additional_item__eap_code", "id"]
