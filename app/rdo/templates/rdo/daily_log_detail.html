@@ -212,7 +212,7 @@
       var materialUnitsElement = document.getElementById("material-units");
       var materialUnits = materialUnitsElement ? JSON.parse(materialUnitsElement.textContent) : {};
 
-      function refreshMaterialUnit(select) {
+      function refreshMaterialUnit(select, preserveExisting) {
         var row = select.closest("[data-form-row]");
         if (!row) {
           return;
@@ -221,7 +221,15 @@
         if (!unitInput) {
           return;
         }
-        unitInput.value = materialUnits[select.value] || "";
+        var mappedUnit = materialUnits[select.value];
+        if (preserveExisting && unitInput.value && !mappedUnit) {
+          return;
+        }
+        if (mappedUnit) {
+          unitInput.value = mappedUnit;
+        } else if (!preserveExisting) {
+          unitInput.value = "";
+        }
       }
 
       function bindRow(row) {
@@ -240,9 +248,9 @@
 
         row.querySelectorAll("[data-material-item]").forEach(function (select) {
           select.addEventListener("change", function () {
-            refreshMaterialUnit(select);
+            refreshMaterialUnit(select, false);
           });
-          refreshMaterialUnit(select);
+          refreshMaterialUnit(select, true);
         });
       }
 

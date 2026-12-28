@@ -109,7 +109,7 @@ class DailyWorkTeamEntry(models.Model):
         if self.worker_count is not None and self.worker_count <= 0:
             raise ValidationError({"worker_count": "A quantidade deve ser maior que zero."})
 
-        project_id = getattr(self.daily_log, "project_id", None)
+        project_id = self.daily_log.project_id if self.daily_log_id else None
         if self.location_id and project_id and self.location.project_id != project_id:
             raise ValidationError({"location": "O local deve pertencer à mesma obra do diário."})
 
@@ -143,6 +143,17 @@ class DailyWorkActivityEntry(models.Model):
 
     def __str__(self) -> str:
         return self.description[:80]
+
+    def clean(self):
+        super().clean()
+
+        project_id = self.daily_log.project_id if self.daily_log_id else None
+        if self.location_id and project_id and self.location.project_id != project_id:
+            raise ValidationError({"location": "O local deve pertencer à mesma obra do diário."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
 
 
 class DailyWorkOccurrence(models.Model):
@@ -198,7 +209,7 @@ class DailyWorkMaterialEntry(models.Model):
         if self.quantity is not None and self.quantity <= 0:
             raise ValidationError({"quantity": "A quantidade deve ser maior que zero."})
 
-        project_id = getattr(self.daily_log, "project_id", None)
+        project_id = self.daily_log.project_id if self.daily_log_id else None
         if self.item_id and project_id and self.item.project_id != project_id:
             raise ValidationError({"item": "O material deve pertencer à mesma obra do diário."})
 
