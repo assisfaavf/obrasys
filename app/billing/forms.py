@@ -65,6 +65,14 @@ class MeasurementPeriodForm(forms.ModelForm):
         ref_month = self.cleaned_data["ref_month"]
         return ref_month.replace(day=1)
 
+    def clean(self):
+        cleaned_data = super().clean()
+        start_date = cleaned_data.get("start_date")
+        end_date = cleaned_data.get("end_date")
+        if start_date and end_date and end_date < start_date:
+            self.add_error("end_date", "Data final deve ser maior ou igual a data inicial.")
+        return cleaned_data
+
 
 class MeasurementLineForm(forms.ModelForm):
     class Meta:
@@ -92,18 +100,37 @@ class MeasurementLineForm(forms.ModelForm):
 
     def clean_qty_period(self):
         qty = self.cleaned_data["qty_period"]
-        if qty < 0:
-            raise ValidationError("qty_period deve ser >= 0.")
+        if qty <= 0:
+            raise ValidationError("qty_period deve ser > 0.")
         return qty
 
     def clean(self):
         cleaned_data = super().clean()
         item = cleaned_data.get("item")
+        location = cleaned_data.get("location")
         qty_period = cleaned_data.get("qty_period")
         if not item or qty_period is None:
             return cleaned_data
 
+        if self.instance.pk:
+            duplicate_exists = (
+                MeasurementLine.objects.filter(
+                    period=self.period,
+                    line_kind=MeasurementLineKind.CONTRACTED,
+                    item=item,
+                    location=location,
+                    is_generated_additional=False,
+                )
+                .exclude(pk=self.instance.pk)
+                .exists()
+            )
+            if duplicate_exists:
+                raise ValidationError(
+                    "Ja existe uma linha contratada para este item e local nesta medicao."
+                )
+
         probe_line = MeasurementLine(
+            pk=self.instance.pk,
             period=self.period,
             line_kind=MeasurementLineKind.CONTRACTED,
             item=item,
@@ -114,6 +141,10 @@ class MeasurementLineForm(forms.ModelForm):
         cleaned_data["contracted_effective_qty"] = contracted_effective_qty
         cleaned_data["excess_qty"] = excess_qty
         cleaned_data["saldo_antes"] = saldo_antes
+        self.instance.excess_qty = excess_qty
+        if excess_qty == 0:
+            cleaned_data["excess_justification"] = ""
+            self.instance.excess_justification = ""
 
         if excess_qty > 0 and not (cleaned_data.get("excess_justification") or "").strip():
             self.add_error("excess_justification", "Justificativa do excedente e obrigatoria.")
@@ -603,6 +634,18 @@ class ExtraLineForm(forms.ModelForm):
             raise ValidationError("qty_period deve ser >= 0.")
         return qty
 
+    def clean_extra_pu_material(self):
+        value = self.cleaned_data["extra_pu_material"]
+        if value < 0:
+            raise ValidationError("extra_pu_material deve ser >= 0.")
+        return value
+
+    def clean_extra_pu_labor(self):
+        value = self.cleaned_data["extra_pu_labor"]
+        if value < 0:
+            raise ValidationError("extra_pu_labor deve ser >= 0.")
+        return value
+
     def clean(self):
         cleaned_data = super().clean()
         if not cleaned_data.get("extra_description"):
@@ -674,6 +717,6 @@ class SettlementForm(forms.ModelForm):
 
     def clean_amount(self):
         amount = self.cleaned_data["amount"]
-        if amount < 0:
-            raise ValidationError("amount deve ser >= 0.")
+        if amount <= 0:
+            raise ValidationError("amount deve ser > 0.")
         return amount

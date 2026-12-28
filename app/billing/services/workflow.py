@@ -85,13 +85,24 @@ def transition_measurement_status(period, to_status: str, user=None, note: str |
         raise ValidationError(errors)
 
     from_status = locked_period.workflow_status
+    if from_status == WorkflowStatus.DRAFT and to_status == WorkflowStatus.FINALIZED:
+        from billing.services.measurement_calc import finalize_period
+
+        return finalize_period(locked_period.id, user=user)
+
     locked_period.workflow_status = to_status
 
     update_fields = ["workflow_status"]
     date_field = DATE_FIELD_BY_STATUS.get(to_status)
     if date_field:
-        setattr(locked_period, date_field, timezone.now())
-        update_fields.append(date_field)
+        preserve_existing_finalized_at = (
+            from_status == WorkflowStatus.SENT
+            and to_status == WorkflowStatus.FINALIZED
+            and getattr(locked_period, date_field) is not None
+        )
+        if not preserve_existing_finalized_at:
+            setattr(locked_period, date_field, timezone.now())
+            update_fields.append(date_field)
 
     note_field = NOTE_FIELD_BY_STATUS.get(to_status)
     if note_field is not None:

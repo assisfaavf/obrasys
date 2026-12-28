@@ -74,6 +74,63 @@ button:disabled { cursor: default; opacity: 0.65; }
 .messages .warning { background: #fff3dc; border-color: #925c14; }
 .messages .error { background: #ffebee; border-color: #9b262d; }
 
+.obrasys-error-popup {
+  position: fixed;
+  top: 1.25rem;
+  right: 1.25rem;
+  z-index: 1000;
+  width: min(28rem, calc(100vw - 2rem));
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid #9b262d;
+  border-left-width: 6px;
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+  box-shadow: 0 12px 28px rgba(32, 41, 38, 0.22);
+}
+.obrasys-error-popup-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  color: #9b262d;
+}
+.obrasys-error-popup-close {
+  border: none;
+  background: transparent;
+  color: #9b262d;
+  font-size: 1.35rem;
+  line-height: 1;
+  padding: 0 0.25rem;
+  cursor: pointer;
+}
+.obrasys-error-popup-close:hover {
+  background: #ffebee;
+}
+.obrasys-error-popup-list {
+  margin: 0.55rem 0 0;
+  padding-left: 1.2rem;
+  color: #7a1c22;
+  font-size: 0.94rem;
+}
+.obrasys-error-popup-list li + li {
+  margin-top: 0.25rem;
+}
+.obrasys-error-popup-actions {
+  margin-top: 0.7rem;
+  display: flex;
+  justify-content: flex-end;
+}
+.obrasys-error-popup-jump {
+  font-size: 0.88rem;
+  padding: 0.3rem 0.65rem;
+  border-color: #9b262d;
+  color: #9b262d;
+}
+.obrasys-error-popup-jump:hover {
+  background: #ffebee;
+}
+
 .table-scroll { overflow-x: auto; }
 .page [data-material-query]:not([hidden]) { display: block; margin-block: 0.25rem; min-width: min(100%, 18rem); }
 #stock-movement-form > div, .stock-movement-destination { margin-bottom: 1rem; }

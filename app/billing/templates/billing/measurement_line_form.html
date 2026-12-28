@@ -25,6 +25,7 @@
   {% if form %}
     <form method="post">
       {% csrf_token %}
+      {{ form.non_field_errors }}
       {% if line.line_kind == "CONTRACTED" %}
         <p>
           {{ form.item.label_tag }}

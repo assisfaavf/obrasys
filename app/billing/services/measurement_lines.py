@@ -176,6 +176,10 @@ def _reconcile_manual_histories_with_total(
                 history.save(update_fields=update_fields)
                 qty_to_reduce = Decimal("0")
                 break
+            if history.stock_allocations.exists():
+                raise ValidationError(
+                    "A quantidade está abaixo das saídas vinculadas. Revise os vínculos primeiro."
+                )
             qty_to_reduce = _q_qty(qty_to_reduce - history.quantity_added)
             history.delete()
             if qty_to_reduce <= 0:
@@ -546,15 +550,34 @@ def update_contracted_line(
     use_additional_materials: bool = False,
     created_by=None,
 ) -> MeasurementLine:
+    MeasurementPeriod.objects.select_for_update().get(pk=line.period_id)
+    line = (
+        MeasurementLine.objects.select_for_update(of=("self",))
+        .select_related("period", "item", "location")
+        .get(pk=line.pk)
+    )
     if line.is_generated_additional:
         raise ValidationError("Linhas geradas por material adicional nao podem ser editadas manualmente.")
-    if qty_period is None or qty_period < 0:
-        raise ValidationError("qty_period deve ser >= 0.")
+    if qty_period is None or qty_period <= 0:
+        raise ValidationError("qty_period deve ser > 0.")
+
+    duplicate_exists = (
+        MeasurementLine.objects.filter(
+            period_id=line.period_id,
+            line_kind=MeasurementLineKind.CONTRACTED,
+            item=item,
+            location=location,
+            is_generated_additional=False,
+        )
+        .exclude(pk=line.pk)
+        .exists()
+    )
+    if duplicate_exists:
+        raise ValidationError("Ja existe uma linha contratada para este item e local nesta medicao.")
 
     line.item = item
     line.location = location
     line.excess_justification = (excess_justification or "").strip()
-    line.save(update_fields=["item", "location", "excess_justification"], sync_stock=False)
     _reconcile_manual_histories_with_total(
         line=line,
         desired_qty=qty_period,
