@@ -100,16 +100,19 @@
           if (!materials.length) {
             additionalBlockEl.style.display = "none";
             additionalSummaryEl.style.display = "none";
-            additionalListEl.innerHTML = "";
+            additionalListEl.replaceChildren();
             useAdditionalEl.checked = false;
             return;
           }
 
           additionalBlockEl.style.display = "block";
           additionalSummaryEl.style.display = "block";
-          additionalListEl.innerHTML = materials.map(function (material) {
-            return "<li>" + material.label + " (" + formatDecimalBr(material.quantity_per_unit, 4) + " por un)</li>";
-          }).join("");
+          additionalListEl.replaceChildren();
+          materials.forEach(function (material) {
+            const itemNode = document.createElement("li");
+            itemNode.textContent = material.label + " (" + formatDecimalBr(material.quantity_per_unit, 4) + " por un)";
+            additionalListEl.appendChild(itemNode);
+          });
         }
 
         if (itemEl) itemEl.addEventListener("change", updateAdditionalMaterials);

@@ -1,4 +1,5 @@
 from decimal import Decimal
+import logging
 
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
@@ -9,6 +10,7 @@ from django.db.models import Max
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from billing.forms import (
     BulkContractedLineCommonForm,
@@ -1051,15 +1053,25 @@ def measurement_line_history_edit_view(request, history_id: int):
     )
 
 
+logger = logging.getLogger(__name__)
+
+
 @staff_member_required
+@require_POST
 def measurement_export_xlsx_view(request, measurement_id: int):
     period = get_object_or_404(MeasurementPeriod, pk=measurement_id)
     export_record, xlsx_path = generate_xlsx_boletim(period.id)
 
     if export_record.status != ExportStatus.OK or xlsx_path is None:
+        logger.warning(
+            "Falha ao gerar boletim Excel da medicao %s (export_id=%s): %s",
+            period.id,
+            export_record.id,
+            export_record.error_message,
+        )
         messages.error(
             request,
-            f"Falha ao gerar boletim Excel: {export_record.error_message or 'erro desconhecido'}",
+            "Falha ao gerar boletim Excel. Verifique o historico de exportacoes no Admin ou tente novamente.",
         )
         return redirect("billing:measurement_detail", measurement_id=period.id)
 
@@ -1071,14 +1083,21 @@ def measurement_export_xlsx_view(request, measurement_id: int):
 
 
 @staff_member_required
+@require_POST
 def measurement_export_sienge_snapshot_view(request, measurement_id: int):
     period = get_object_or_404(MeasurementPeriod, pk=measurement_id)
     export_record, snapshot_path = generate_sienge_snapshot(period.id)
 
     if export_record.status != ExportStatus.OK or snapshot_path is None:
+        logger.warning(
+            "Falha ao gerar snapshot Sienge da medicao %s (export_id=%s): %s",
+            period.id,
+            export_record.id,
+            export_record.error_message,
+        )
         messages.error(
             request,
-            f"Falha ao gerar snapshot Sienge: {export_record.error_message or 'erro desconhecido'}",
+            "Falha ao gerar snapshot Sienge. Verifique o historico de exportacoes no Admin ou tente novamente.",
         )
         return redirect("billing:measurement_detail", measurement_id=period.id)
 
@@ -1090,14 +1109,21 @@ def measurement_export_sienge_snapshot_view(request, measurement_id: int):
 
 
 @staff_member_required
+@require_POST
 def project_export_sienge_master_view(request, project_id: int):
     project = get_object_or_404(Project, pk=project_id)
     export_record, master_path = generate_sienge_master(project.id)
 
     if export_record.status != ExportStatus.OK or master_path is None:
+        logger.warning(
+            "Falha ao gerar mestre Sienge da obra %s (export_id=%s): %s",
+            project.id,
+            export_record.id,
+            export_record.error_message,
+        )
         messages.error(
             request,
-            f"Falha ao gerar mestre Sienge: {export_record.error_message or 'erro desconhecido'}",
+            "Falha ao gerar mestre Sienge. Verifique o historico de exportacoes no Admin ou tente novamente.",
         )
         return redirect("billing:project_detail", project_id=project.id)
 

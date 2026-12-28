@@ -179,6 +179,31 @@ class ProjectStageServiceTests(TestCase):
         self.assertContains(response, "Criadas: 1")
         self.assertTrue(self.project.stages.filter(code="1.1", name="Infraestrutura elétrica").exists())
 
+    def test_project_stage_admin_import_csv_requires_add_and_change_permissions(self):
+        user_model = get_user_model()
+        staff_without_perms = user_model.objects.create_user(
+            username="staff-sem-perm-etapas",
+            password="secret123",
+            is_staff=True,
+        )
+        self.client.force_login(staff_without_perms)
+        url = reverse("admin:core_projectstage_import_csv")
+
+        get_response = self.client.get(url)
+        self.assertEqual(get_response.status_code, 403)
+
+        csv_file = SimpleUploadedFile(
+            "etapas.csv",
+            "code,name,order_index,is_active\n1.1,Infraestrutura elétrica,1,True\n".encode("utf-8"),
+            content_type="text/csv",
+        )
+        post_response = self.client.post(
+            url,
+            {"project": str(self.project.id), "csv_file": csv_file},
+        )
+        self.assertEqual(post_response.status_code, 403)
+        self.assertFalse(self.project.stages.exists())
+
 
 class ProjectDetailLocationTemplateTests(TestCase):
     def setUp(self):

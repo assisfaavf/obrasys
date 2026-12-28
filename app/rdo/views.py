@@ -1,9 +1,12 @@
+import logging
+from pathlib import Path
+
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.forms.models import inlineformset_factory
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from pathlib import Path
+from django.views.decorators.http import require_POST
 
 from core.models import Project
 from exports.models import ExportStatus
@@ -234,12 +237,25 @@ def work_order_view(request, project_id: int):
     )
 
 
+logger = logging.getLogger(__name__)
+
+
 @staff_member_required
+@require_POST
 def rdo_export_xlsx_view(request, daily_log_id: int):
     daily_log = get_object_or_404(DailyWorkLog.objects.select_related("project"), pk=daily_log_id)
     export_record, output_path = generate_rdo_xlsx(daily_log.id)
-    if export_record.status == ExportStatus.ERROR:
-        messages.error(request, export_record.error_message)
+    if export_record.status == ExportStatus.ERROR or not output_path:
+        logger.warning(
+            "Falha ao gerar RDO Excel do diario %s (export_id=%s): %s",
+            daily_log.id,
+            export_record.id,
+            export_record.error_message,
+        )
+        messages.error(
+            request,
+            "Falha ao gerar RDO Excel. Verifique o historico de exportacoes no Admin ou tente novamente.",
+        )
         return redirect("rdo:daily_log_detail", daily_log_id=daily_log.id)
 
     messages.success(request, "RDO Excel gerado com sucesso.")

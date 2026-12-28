@@ -81,6 +81,25 @@ class MeasurementPeriodAdmin(admin.ModelAdmin):
     list_filter = ("project", "workflow_status", "financial_status")
     search_fields = ("project__name", "=number")
     ordering = ("project", "number")
+    readonly_fields = (
+        "workflow_status",
+        "financial_status",
+        "finalized_at",
+        "sent_at",
+        "in_review_at",
+        "authorized_at",
+        "rejected_at",
+        "cancelled_at",
+        "total_material_snapshot",
+        "total_labor_snapshot",
+        "total_total_snapshot",
+        "total_indexed_snapshot",
+        "index_code_snapshot",
+        "index_base_month_snapshot",
+        "index_ref_month_snapshot",
+        "index_factor_snapshot",
+        "created_at",
+    )
     inlines = [MeasurementWorkflowHistoryInline]
 
 
@@ -135,3 +154,12 @@ class MeasurementWorkflowHistoryAdmin(admin.ModelAdmin):
     search_fields = ("period__project__name", "note", "changed_by__username")
     ordering = ("-changed_at", "-id")
     readonly_fields = ("period", "from_status", "to_status", "note", "changed_by", "changed_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

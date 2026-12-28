@@ -461,6 +461,44 @@ class BudgetImportAdminTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, BudgetImportJobStatus.APPLIED)
 
+    def test_budget_import_admin_custom_views_enforce_permissions(self):
+        user_model = get_user_model()
+        staff_without_perms = user_model.objects.create_user(
+            username="staff-sem-perm-catalog",
+            password="secret123",
+            is_staff=True,
+        )
+        client_obj = Client.objects.create(name="Cliente Perm")
+        project = Project.objects.create(name="Projeto Perm", client=client_obj)
+        csv_content = (
+            "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO\n"
+            "1.1;Cabo;M;10;1,00;2,00\n"
+        ).encode("utf-8")
+        job = create_preview_job(
+            project=project,
+            mode=BudgetImportMode.UPSERT_BY_EAP,
+            original_filename="perm.csv",
+            csv_content=csv_content,
+            created_by=self.user,
+        )
+
+        self.client.force_login(staff_without_perms)
+
+        self.assertEqual(
+            self.client.get(reverse("admin:catalog_budgetimportjob_new_import")).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(reverse("admin:catalog_budgetimportjob_download_template")).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse("admin:catalog_budgetimportjob_apply_import", args=[job.pk])).status_code,
+            403,
+        )
+        job.refresh_from_db()
+        self.assertEqual(job.status, BudgetImportJobStatus.PREVIEW)
+
 
 class BudgetItemDisplayTests(TestCase):
     def test_budget_item_can_reference_registered_discipline(self):
