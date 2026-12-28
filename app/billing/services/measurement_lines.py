@@ -551,7 +551,11 @@ def update_contracted_line(
     created_by=None,
 ) -> MeasurementLine:
     MeasurementPeriod.objects.select_for_update().get(pk=line.period_id)
-    line = MeasurementLine.objects.select_for_update().select_related("period", "item", "location").get(pk=line.pk)
+    line = (
+        MeasurementLine.objects.select_for_update(of=("self",))
+        .select_related("period", "item", "location")
+        .get(pk=line.pk)
+    )
     if line.is_generated_additional:
         raise ValidationError("Linhas geradas por material adicional nao podem ser editadas manualmente.")
     if qty_period is None or qty_period <= 0:
