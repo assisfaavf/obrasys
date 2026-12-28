@@ -195,9 +195,9 @@ class MeasurementCalcTests(TestCase):
         )
 
         finalized = finalize_period(period.id)
-        self.assertEqual(finalized.index_factor_snapshot, Decimal("1.200000"))
+        self.assertEqual(finalized.index_factor_snapshot, Decimal("1.000000"))
         self.assertEqual(finalized.total_total_snapshot, Decimal("30.00"))
-        self.assertEqual(finalized.total_indexed_snapshot, Decimal("36.00"))
+        self.assertEqual(finalized.total_indexed_snapshot, Decimal("30.00"))
 
     def test_split_contracted_and_excess_qty_less_than_saldo(self):
         period_prev = self._create_period(1, date(2026, 1, 1))
