@@ -1,4 +1,5 @@
 {% extends "billing/base.html" %}
+{% load static %}
 
 {% block title %}Adicionar materiais em lote{% endblock %}
 
@@ -17,26 +18,91 @@
 
     #bulk-items-table th:nth-child(1),
     #bulk-items-table td:nth-child(1) {
-      width: 56px;
+      width: 52px;
+      text-align: center;
     }
 
     #bulk-items-table th:nth-child(3),
     #bulk-items-table td:nth-child(3) {
-      width: 160px;
+      width: 210px;
     }
 
     #bulk-items-table th:nth-child(4),
     #bulk-items-table td:nth-child(4) {
-      width: 112px;
+      width: 140px;
+    }
+
+    #bulk-items-table th:nth-child(5),
+    #bulk-items-table td:nth-child(5) {
+      width: 100px;
     }
 
     #bulk-items-table select,
     #bulk-items-table input[type="number"],
-    #bulk-items-table input[type="text"] {
+    #bulk-items-table input[type="text"],
+    #bulk-items-table textarea {
       box-sizing: border-box;
       max-width: 100%;
       width: 100%;
       min-width: 0;
+    }
+
+    .bulk-balance-ok {
+      color: #1b6b3a;
+      display: block;
+      font-size: 0.92rem;
+    }
+
+    .bulk-balance-excess {
+      color: #b42318;
+      display: block;
+      font-size: 0.92rem;
+    }
+
+    .bulk-balance-meta {
+      color: #555;
+      font-size: 0.8rem;
+      margin-top: 2px;
+    }
+
+    tr.is-excess-row {
+      background: #fff6f5;
+    }
+
+    .bulk-row-excess-box {
+      margin-top: 8px;
+      padding: 8px;
+      border-left: 3px solid #d97706;
+      background: #fffbeb;
+      border-radius: 4px;
+    }
+
+    .bulk-row-excess-box label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #92400e;
+    }
+
+    .bulk-excess-summary {
+      margin: 12px 0;
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .bulk-excess-summary--warn {
+      background: #fef2f2;
+      border: 1px solid #fca5a5;
+      color: #991b1b;
+    }
+
+    .bulk-excess-summary--ready {
+      background: #ecfdf5;
+      border: 1px solid #6ee7b7;
+      color: #065f46;
     }
 
     #bulk-items-table select,
@@ -130,7 +196,7 @@
         {{ common_form.excess_justification.label_tag }}
         {{ common_form.excess_justification }}
         {{ common_form.excess_justification.errors }}
-        <span class="muted">Use quando algum item ultrapassar o saldo contratual.</span>
+        <span class="muted">Padrao do lote: usado automaticamente para itens excedentes sem justificativa propria na linha.</span>
       </p>
     </div>
 
@@ -142,6 +208,7 @@
           <tr>
             <th>Linha</th>
             <th>Item</th>
+            <th>Saldo contratual</th>
             <th>Quantidade no periodo</th>
             <th>Acao</th>
           </tr>
@@ -153,7 +220,15 @@
               <td>
                 {{ form.item }}
                 {{ form.item.errors }}
+                <div class="bulk-row-excess-box" {% if not form.excess_justification.errors and not form.excess_justification.value %}hidden{% endif %}>
+                  <label for="{{ form.excess_justification.id_for_label }}">Justificativa do excedente (este item):</label>
+                  {{ form.excess_justification }}
+                  {{ form.excess_justification.errors }}
+                </div>
                 {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+              </td>
+              <td class="bulk-balance-cell">
+                <span class="muted">Selecione um item</span>
               </td>
               <td>
                 {{ form.qty_period }}
@@ -168,6 +243,7 @@
         </tbody>
       </table>
 
+      <div id="bulk-excess-summary" class="bulk-excess-summary" hidden></div>
       <button type="button" id="add-item-row">Adicionar outro item</button>
     </div>
 
@@ -177,12 +253,21 @@
     </div>
   </form>
 
+  {{ bulk_item_balances|json_script:"bulk-item-balances-data" }}
+
   <template id="empty-item-row-template">
     <tr class="bulk-item-row">
       <td class="row-number">__row_number__</td>
       <td>
         {{ item_formset.empty_form.item }}
+        <div class="bulk-row-excess-box" hidden>
+          <label for="{{ item_formset.empty_form.excess_justification.id_for_label }}">Justificativa do excedente (este item):</label>
+          {{ item_formset.empty_form.excess_justification }}
+        </div>
         {% for hidden in item_formset.empty_form.hidden_fields %}{{ hidden }}{% endfor %}
+      </td>
+      <td class="bulk-balance-cell">
+        <span class="muted">Selecione um item</span>
       </td>
       <td>{{ item_formset.empty_form.qty_period }}</td>
       <td>
@@ -192,6 +277,7 @@
     </tr>
   </template>
 
+  <script src="{% static 'js/obrasys_bulk_balance.js' %}"></script>
   <script>
     (function () {
       const body = document.getElementById("bulk-items-body");
@@ -201,11 +287,18 @@
       const applicationDateEl = document.getElementById("{{ common_form.application_date.id_for_label }}");
       const useTodayEl = document.getElementById("{{ common_form.use_today.id_for_label }}");
       const todayIso = "{{ today_iso }}";
+      const balanceTracker = window.ObrasysBulkBalance.init({
+        bodyId: "bulk-items-body",
+        sharedJustificationId: "{{ common_form.excess_justification.id_for_label }}",
+      });
 
       function updateRowNumbers() {
-        body.querySelectorAll(".bulk-item-row").forEach(function (row, index) {
+        let visibleIndex = 0;
+        body.querySelectorAll(".bulk-item-row").forEach(function (row) {
+          if (row.style.display === "none") return;
+          visibleIndex += 1;
           const numberCell = row.querySelector("td");
-          if (numberCell) numberCell.textContent = String(index + 1);
+          if (numberCell) numberCell.textContent = String(visibleIndex);
         });
       }
 
@@ -215,6 +308,8 @@
           const deleteInput = row.querySelector("input[type='checkbox'][name$='-DELETE']");
           if (deleteInput) deleteInput.checked = true;
           row.style.display = "none";
+          updateRowNumbers();
+          balanceTracker.refreshAll();
         });
       }
 
@@ -225,7 +320,11 @@
           .replaceAll("__row_number__", String(index + 1));
         body.insertAdjacentHTML("beforeend", html);
         totalForms.value = String(index + 1);
-        bindRemove(body.querySelector(".bulk-item-row:last-child .remove-row"));
+        const newRow = body.querySelector(".bulk-item-row:last-child");
+        bindRemove(newRow.querySelector(".remove-row"));
+        balanceTracker.bindRow(newRow);
+        updateRowNumbers();
+        balanceTracker.refreshAll();
       }
 
       function syncTodayOption() {

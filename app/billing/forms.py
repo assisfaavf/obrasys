@@ -316,6 +316,16 @@ class BulkContractedLineItemForm(forms.Form):
         max_digits=14,
         decimal_places=3,
     )
+    excess_justification = forms.CharField(
+        required=False,
+        label="Justificativa do excedente (item)",
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "placeholder": "Motivo do excedente deste item (opcional se preenchido no campo geral acima)",
+            }
+        ),
+    )
 
     def __init__(self, *args, period: MeasurementPeriod, item_queryset=None, item_choices=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -368,7 +378,8 @@ class BaseBulkContractedLineItemFormSet(BaseFormSet):
             )
             .order_by("eap_code")
         )
-        self._item_choices = [("", "---------")] + [(item.pk, str(item)) for item in self._item_queryset]
+        self._items_list = list(self._item_queryset)
+        self._item_choices = [("", "---------")] + [(item.pk, str(item)) for item in self._items_list]
         super().__init__(*args, **kwargs)
 
     def get_form_kwargs(self, index):

@@ -400,3 +400,172 @@ class QueryPerformanceRegressionTests(TestCase):
 
         self.assertEqual(mock_progress.call_count, 2)
         self.assertEqual(summary["period_count"], 2)
+
+    def test_bulk_add_exposes_real_balances_and_reports_exact_offending_items_on_excess(self):
+        period_1 = MeasurementPeriod.objects.create(
+            project=self.project,
+            number=1,
+            ref_month=date(2026, 6, 1),
+            start_date=date(2026, 6, 1),
+            end_date=date(2026, 6, 30),
+        )
+        period_2 = MeasurementPeriod.objects.create(
+            project=self.project,
+            number=2,
+            ref_month=date(2026, 7, 1),
+            start_date=date(2026, 7, 1),
+            end_date=date(2026, 7, 31),
+        )
+        item_a = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="5.1.01",
+            description="Cabo Excedente A",
+            unit=self.unit_m,
+            discipline=self.discipline,
+            qty_contracted=Decimal("50.000"),
+            pu_material=Decimal("4.0000"),
+            pu_labor=Decimal("2.0000"),
+        )
+        item_b = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="5.1.02",
+            description="Tubo Excedente B",
+            unit=self.unit_un,
+            discipline=self.discipline,
+            qty_contracted=Decimal("20.000"),
+            pu_material=Decimal("3.0000"),
+            pu_labor=Decimal("1.0000"),
+        )
+        item_ok = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="5.1.03",
+            description="Caixa Dentro Saldo",
+            unit=self.unit_un,
+            discipline=self.discipline,
+            qty_contracted=Decimal("40.000"),
+            pu_material=Decimal("2.0000"),
+            pu_labor=Decimal("1.0000"),
+        )
+        # Consume 30m of item_a in period 1 and 8m in period 2 -> remaining available = 12m
+        MeasurementLine.objects.create(
+            period=period_1, line_kind=MeasurementLineKind.CONTRACTED, item=item_a, location=self.location, qty_period=Decimal("30.000"),
+        )
+        MeasurementLine.objects.create(
+            period=period_2, line_kind=MeasurementLineKind.CONTRACTED, item=item_a, location=self.location, qty_period=Decimal("8.000"),
+        )
+
+        url = reverse("billing:measurement_bulk_materials_add", args=[period_2.id])
+        get_resp = self.client.get(url)
+        self.assertEqual(get_resp.status_code, 200)
+        balances = get_resp.context["bulk_item_balances"]
+        self.assertEqual(Decimal(balances[str(item_a.id)]["available"]), Decimal("12.000"))
+        self.assertEqual(Decimal(balances[str(item_b.id)]["available"]), Decimal("20.000"))
+        self.assertContains(get_resp, "bulk-item-balances-data")
+        self.assertContains(get_resp, "Saldo contratual")
+
+        # Submit batch where item_a (20 > 12) and item_b (25 > 20) exceed without justification
+        post_resp = self.client.post(
+            url,
+            {
+                "bulk-location": str(self.location.id),
+                "bulk-application_date": "2026-07-10",
+                "bulk-application_reference": "Apto 202",
+                "bulk-note": "",
+                "bulk-excess_justification": "",
+                "items-TOTAL_FORMS": "3",
+                "items-INITIAL_FORMS": "0",
+                "items-MIN_NUM_FORMS": "0",
+                "items-MAX_NUM_FORMS": "1000",
+                "items-0-item": str(item_a.id),
+                "items-0-qty_period": "20.000",
+                "items-0-excess_justification": "",
+                "items-1-item": str(item_b.id),
+                "items-1-qty_period": "25.000",
+                "items-1-excess_justification": "",
+                "items-2-item": str(item_ok.id),
+                "items-2-qty_period": "10.000",
+                "items-2-excess_justification": "",
+            },
+        )
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertContains(post_resp, "5.1.01 - Cabo Excedente A")
+        self.assertContains(post_resp, "excedente de 8,00 m")
+        self.assertContains(post_resp, "5.1.02 - Tubo Excedente B")
+        self.assertContains(post_resp, "excedente de 5,00 un")
+        # Nothing new was saved because validation failed atomically
+        self.assertEqual(period_2.lines.count(), 1)
+
+    def test_bulk_add_per_row_excess_justification_overrides_shared_fallback(self):
+        period = MeasurementPeriod.objects.create(
+            project=self.project,
+            number=1,
+            ref_month=date(2026, 8, 1),
+            start_date=date(2026, 8, 1),
+            end_date=date(2026, 8, 31),
+        )
+        item_a = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="6.1.01",
+            description="Item Motivo Proprio",
+            unit=self.unit_un,
+            discipline=self.discipline,
+            qty_contracted=Decimal("10.000"),
+            pu_material=Decimal("5.0000"),
+            pu_labor=Decimal("2.0000"),
+        )
+        item_b = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="6.1.02",
+            description="Item Motivo Geral",
+            unit=self.unit_un,
+            discipline=self.discipline,
+            qty_contracted=Decimal("10.000"),
+            pu_material=Decimal("5.0000"),
+            pu_labor=Decimal("2.0000"),
+        )
+        item_c = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="6.1.03",
+            description="Item Sem Excedente",
+            unit=self.unit_un,
+            discipline=self.discipline,
+            qty_contracted=Decimal("10.000"),
+            pu_material=Decimal("5.0000"),
+            pu_labor=Decimal("2.0000"),
+        )
+
+        url = reverse("billing:measurement_bulk_materials_add", args=[period.id])
+        resp = self.client.post(
+            url,
+            {
+                "bulk-location": str(self.location.id),
+                "bulk-application_date": "2026-08-12",
+                "bulk-application_reference": "Torre A",
+                "bulk-note": "Medicao agosto",
+                "bulk-excess_justification": "Revisao geral de projeto Rev. 04",
+                "items-TOTAL_FORMS": "3",
+                "items-INITIAL_FORMS": "0",
+                "items-MIN_NUM_FORMS": "0",
+                "items-MAX_NUM_FORMS": "1000",
+                "items-0-item": str(item_a.id),
+                "items-0-qty_period": "15.000",
+                "items-0-excess_justification": "Divergencia especifica planilha vs obra",
+                "items-1-item": str(item_b.id),
+                "items-1-qty_period": "12.000",
+                "items-1-excess_justification": "",
+                "items-2-item": str(item_c.id),
+                "items-2-qty_period": "5.000",
+                "items-2-excess_justification": "",
+            },
+        )
+        self.assertRedirects(resp, reverse("billing:measurement_detail", args=[period.id]))
+
+        line_a = period.lines.get(item=item_a)
+        line_b = period.lines.get(item=item_b)
+        line_c = period.lines.get(item=item_c)
+        self.assertEqual(line_a.excess_qty, Decimal("5.000"))
+        self.assertEqual(line_a.excess_justification, "Divergencia especifica planilha vs obra")
+        self.assertEqual(line_b.excess_qty, Decimal("2.000"))
+        self.assertEqual(line_b.excess_justification, "Revisao geral de projeto Rev. 04")
+        self.assertEqual(line_c.excess_qty, Decimal("0.000"))
+        self.assertEqual(line_c.excess_justification, "")
