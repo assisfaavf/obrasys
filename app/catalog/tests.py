@@ -415,6 +415,52 @@ class BudgetImportAdminTests(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("csv_file", form.errors)
 
+    def test_change_page_renders_preview_errors_and_summary_as_html_tables(self):
+        client_obj = Client.objects.create(name="Cliente Preview Tabela")
+        project = Project.objects.create(name="Projeto Preview Tabela", client=client_obj)
+        csv_content = "\n".join(
+            [
+                "ITEM;MATERIAL / SERVICO;UD;QUANT;P. UNIT MAT;P. UNIT MDO",
+                "1.1;Fita <script>alert(1)</script> de marcação;M;0,500;2,1250;1,0500",
+                "1.2;Linha invalida;M;-5;1,00;1,00",
+            ]
+        ).encode("utf-8")
+        job = create_preview_job(
+            project=project,
+            mode=BudgetImportMode.UPSERT_BY_EAP,
+            original_filename="preview_tabela.csv",
+            csv_content=csv_content,
+            created_by=self.user,
+        )
+
+        change_url = reverse("admin:catalog_budgetimportjob_change", args=[job.pk])
+        response = self.client.get(change_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<table class="budget-import-table">')
+        self.assertContains(response, "Válido")
+        self.assertContains(response, "Inválido")
+        self.assertContains(response, "0.500")
+        self.assertContains(response, "&lt;script&gt;alert(1)&lt;/script&gt;")
+        self.assertNotContains(response, "<script>alert(1)</script>")
+        self.assertNotContains(response, "<pre>[")
+
+        apply_url = reverse("admin:catalog_budgetimportjob_apply_import", args=[job.pk])
+        apply_response = self.client.post(apply_url, follow=True)
+        self.assertEqual(apply_response.status_code, 200)
+        self.assertContains(apply_response, "budget-import-summary-table")
+        self.assertContains(apply_response, "Criados")
+        self.assertContains(apply_response, "Pulados")
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, BudgetImportJobStatus.APPLIED)
+
+        # Re-posting apply on an already applied job must keep APPLIED status.
+        reapply_response = self.client.post(apply_url, follow=True)
+        self.assertEqual(reapply_response.status_code, 200)
+        job.refresh_from_db()
+        self.assertEqual(job.status, BudgetImportJobStatus.APPLIED)
+
 
 class BudgetItemDisplayTests(TestCase):
     def test_budget_item_can_reference_registered_discipline(self):

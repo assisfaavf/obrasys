@@ -1,0 +1,47 @@
+{% if summary %}
+  <div class="budget-import-table-wrap">
+    {% if summary.error_message %}
+      <p class="budget-import-error-banner"><strong>Erro:</strong> {{ summary.error_message }}</p>
+    {% endif %}
+    {% if has_counts %}
+      <table class="budget-import-table budget-import-summary-table">
+        <thead>
+          <tr>
+            <th class="col-num">Criados</th>
+            <th class="col-num">Atualizados</th>
+            <th class="col-num">Desativados</th>
+            <th class="col-num">Pulados</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="col-num">{{ summary.created|default:0 }}</td>
+            <td class="col-num">{{ summary.updated|default:0 }}</td>
+            <td class="col-num">{{ summary.deactivated|default:0 }}</td>
+            <td class="col-num">{{ summary.skipped|default:0 }}</td>
+          </tr>
+        </tbody>
+      </table>
+    {% endif %}
+    {% if summary.errors %}
+      <table class="budget-import-table" style="margin-top: 10px;">
+        <thead>
+          <tr>
+            <th class="col-num">Linha</th>
+            <th>Motivo (pulada)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for err in summary.errors %}
+            <tr class="is-invalid">
+              <td class="col-num">{{ err.line|default:"-" }}</td>
+              <td>{{ err.message }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  </div>
+{% else %}
+  <p class="budget-import-empty">Importação ainda não aplicada.</p>
+{% endif %}
