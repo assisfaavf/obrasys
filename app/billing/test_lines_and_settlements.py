@@ -506,3 +506,24 @@ class BillingLinesAndSettlementsRegressionTests(TestCase):
             {"environment": "abc", "environment_discipline": "xyz"},
         )
         self.assertEqual(env_add_resp.status_code, 200)
+
+    def test_base_template_includes_scroll_preservation_and_error_popup_script(self):
+        response = self.client.get(reverse("billing:measurement_detail", args=[self.period.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "js/obrasys_form_feedback.js")
+
+        # Invalid extra form POST returns errorlist for popup script to surface.
+        invalid_extra = self.client.post(
+            reverse("billing:measurement_detail", args=[self.period.pk]),
+            {
+                "action": "add_extra",
+                "extra-extra_description": "Extra invalido",
+                "extra-extra_unit": str(self.unit.pk),
+                "extra-extra_pu_material": "-10",
+                "extra-extra_pu_labor": "0",
+                "extra-qty_period": "1",
+            },
+        )
+        self.assertEqual(invalid_extra.status_code, 200)
+        self.assertContains(invalid_extra, "errorlist")
+        self.assertContains(invalid_extra, "extra_pu_material deve ser &gt;= 0.")
