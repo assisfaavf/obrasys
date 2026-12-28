@@ -163,10 +163,17 @@ def compute_incc_factor(project, ref_month):
             "adjustment": None,
         }
 
+    lookup_base_month = (
+        adjustment.base_month.replace(day=1)
+        if hasattr(adjustment.base_month, "replace")
+        else adjustment.base_month
+    )
+    lookup_ref_month = ref_month.replace(day=1) if hasattr(ref_month, "replace") else ref_month
+
     base_value = (
         PriceIndexValue.objects.filter(
             price_index=adjustment.price_index,
-            ref_month=adjustment.base_month,
+            ref_month=lookup_base_month,
         )
         .values_list("value", flat=True)
         .first()
@@ -174,7 +181,7 @@ def compute_incc_factor(project, ref_month):
     ref_value = (
         PriceIndexValue.objects.filter(
             price_index=adjustment.price_index,
-            ref_month=ref_month,
+            ref_month=lookup_ref_month,
         )
         .values_list("value", flat=True)
         .first()
@@ -190,13 +197,13 @@ def compute_incc_factor(project, ref_month):
         raise ValidationError("Valor de referencia do INCC deve ser maior que zero.")
 
     raw_factor = Decimal(ref_value) / Decimal(base_value)
-    # Business rule: INCC correction must not reduce measurement totals.
-    factor = raw_factor if raw_factor >= Decimal("1") else (Decimal("1") / raw_factor)
+    # Business rule: INCC deflation does not reduce measurement totals (floor at 1.000000).
+    factor = raw_factor if raw_factor >= Decimal("1") else Decimal("1")
     factor = factor.quantize(FACTOR_Q, rounding=ROUND_HALF_UP)
     return {
         "code": adjustment.price_index.code,
-        "base_month": adjustment.base_month,
-        "ref_month": ref_month,
+        "base_month": lookup_base_month,
+        "ref_month": lookup_ref_month,
         "factor": factor,
         "apply_to": adjustment.apply_to,
         "adjustment": adjustment,
