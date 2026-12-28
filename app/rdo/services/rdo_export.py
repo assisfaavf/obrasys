@@ -272,13 +272,23 @@ def _project_work_order(project):
         return None
 
 
+def _prefetched_or_related(instance, attr_name: str, *select_related_fields: str):
+    cache = getattr(instance, "_prefetched_objects_cache", None)
+    if cache and attr_name in cache:
+        return list(getattr(instance, attr_name).all())
+    qs = getattr(instance, attr_name).all()
+    if select_related_fields:
+        qs = qs.select_related(*select_related_fields)
+    return list(qs)
+
+
 def fill_daily_log_sheet(workbook, daily_log: DailyWorkLog) -> None:
     ws = _sheet(workbook, DAILY_LOG_SHEET, "Diario de Obras", "DiÃ¡rio de Obras")
 
-    activity_entries = list(daily_log.activity_entries.select_related("location", "discipline"))
-    occurrence_entries = list(daily_log.occurrences.all())
-    team_entries = list(daily_log.team_entries.select_related("location"))
-    material_entries = list(daily_log.material_entries.select_related("item", "location"))
+    activity_entries = _prefetched_or_related(daily_log, "activity_entries", "location", "discipline")
+    occurrence_entries = _prefetched_or_related(daily_log, "occurrences")
+    team_entries = _prefetched_or_related(daily_log, "team_entries", "location")
+    material_entries = _prefetched_or_related(daily_log, "material_entries", "item", "location")
 
     offset = 0
     activity_start = 23
@@ -357,7 +367,6 @@ def generate_rdo_xlsx(daily_log_id: int):
     daily_log = (
         DailyWorkLog.objects.select_related("project", "project__client", "project__work_order_info")
         .prefetch_related(
-            "team_entries",
             "activity_entries__location",
             "activity_entries__discipline",
             "occurrences",

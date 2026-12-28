@@ -1,15 +1,22 @@
 from datetime import date
 
-from django.db.models import Count
+from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
+from django.db.models.functions import Coalesce
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
 
-from billing.models import MeasurementPeriod
+from billing.models import MeasurementLine, MeasurementPeriod, MeasurementSettlement
 from catalog.models import BudgetItem
-from core.models import Project, ProjectStage
-from rdo.models import DailyWorkLog
+from core.models import Project, ProjectLocation, ProjectStage
+from rdo.models import (
+    DailyWorkActivityEntry,
+    DailyWorkLog,
+    DailyWorkMaterialEntry,
+    DailyWorkOccurrence,
+    DailyWorkTeamEntry,
+)
 
 from api.serializers import (
     BudgetItemSerializer,
@@ -59,6 +66,20 @@ def _parse_date_query_param(request, name: str) -> date | None:
         raise DRFValidationError({name: "Informe uma data valida no formato YYYY-MM-DD."}) from exc
 
 
+def _subquery_count(model, fk_field: str):
+    return Coalesce(
+        Subquery(
+            model.objects.filter(**{fk_field: OuterRef("pk")})
+            .order_by()
+            .values(fk_field)
+            .annotate(total=Count("pk"))
+            .values("total")[:1],
+            output_field=IntegerField(),
+        ),
+        Value(0),
+    )
+
+
 class ProjectViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProjectSerializer
 
@@ -66,10 +87,10 @@ class ProjectViewSet(viewsets.ReadOnlyModelViewSet):
         return (
             Project.objects.select_related("client", "location_template")
             .annotate(
-                locations_count=Count("locations", distinct=True),
-                budget_items_count=Count("budget_items", distinct=True),
-                measurement_periods_count=Count("measurement_periods", distinct=True),
-                daily_work_logs_count=Count("daily_work_logs", distinct=True),
+                locations_count=_subquery_count(ProjectLocation, "project_id"),
+                budget_items_count=_subquery_count(BudgetItem, "project_id"),
+                measurement_periods_count=_subquery_count(MeasurementPeriod, "project_id"),
+                daily_work_logs_count=_subquery_count(DailyWorkLog, "project_id"),
             )
             .order_by("name", "id")
         )
@@ -116,8 +137,8 @@ class MeasurementPeriodViewSet(viewsets.ReadOnlyModelViewSet):
         queryset = (
             MeasurementPeriod.objects.select_related("project", "project__client")
             .annotate(
-                lines_count=Count("lines", distinct=True),
-                settlements_count=Count("settlements", distinct=True),
+                lines_count=_subquery_count(MeasurementLine, "period_id"),
+                settlements_count=_subquery_count(MeasurementSettlement, "period_id"),
             )
             .order_by("project_id", "number", "id")
         )
@@ -144,10 +165,10 @@ class DailyWorkLogViewSet(viewsets.ReadOnlyModelViewSet):
         queryset = (
             DailyWorkLog.objects.select_related("project", "project__client", "created_by")
             .annotate(
-                team_entries_count=Count("team_entries", distinct=True),
-                activity_entries_count=Count("activity_entries", distinct=True),
-                occurrences_count=Count("occurrences", distinct=True),
-                material_entries_count=Count("material_entries", distinct=True),
+                team_entries_count=_subquery_count(DailyWorkTeamEntry, "daily_log_id"),
+                activity_entries_count=_subquery_count(DailyWorkActivityEntry, "daily_log_id"),
+                occurrences_count=_subquery_count(DailyWorkOccurrence, "daily_log_id"),
+                material_entries_count=_subquery_count(DailyWorkMaterialEntry, "daily_log_id"),
             )
             .order_by("-log_date", "-id")
         )

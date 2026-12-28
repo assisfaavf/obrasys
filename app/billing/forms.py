@@ -86,9 +86,11 @@ class MeasurementLineForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.period = period
         is_supply = bool(self.instance.item_id and self.instance.item.is_supply)
-        self.fields["item"].queryset = BudgetItem.objects.filter(
-            project=period.project, is_active=True, is_supply=is_supply,
-        ).order_by("eap_code")
+        self.fields["item"].queryset = (
+            BudgetItem.objects.select_related("unit")
+            .filter(project=period.project, is_active=True, is_supply=is_supply)
+            .order_by("eap_code")
+        )
         _apply_measurement_item_select_attrs(self.fields["item"])
         self.fields["location"].queryset = ProjectLocation.objects.filter(
             project=period.project, is_active=True
@@ -185,9 +187,11 @@ class ContractedLineAddForm(forms.ModelForm):
     def __init__(self, *args, period: MeasurementPeriod, **kwargs):
         super().__init__(*args, **kwargs)
         self.period = period
-        self.fields["item"].queryset = BudgetItem.objects.filter(
-            project=period.project, is_active=True, is_supply=self.supply_items,
-        ).order_by("eap_code")
+        self.fields["item"].queryset = (
+            BudgetItem.objects.select_related("unit")
+            .filter(project=period.project, is_active=True, is_supply=self.supply_items)
+            .order_by("eap_code")
+        )
         _apply_measurement_item_select_attrs(self.fields["item"])
         self.fields["location"].queryset = ProjectLocation.objects.filter(
             project=period.project, is_active=True
@@ -247,7 +251,7 @@ class SupplyLineAddForm(ContractedLineAddForm):
         self.fields.pop("use_additional_materials")
         self.fields.pop("application_reference")
         self.fields["item"].label = "Insumo da EAP"
-        self.fields["item"].queryset = self.fields["item"].queryset.filter(discipline__isnull=False).select_related("discipline")
+        self.fields["item"].queryset = self.fields["item"].queryset.filter(discipline__isnull=False).select_related("unit", "discipline")
         self.fields["item"].label_from_instance = lambda item: f"{item.discipline} · {item}"
         self.fields["location"].required = True
         self.fields["location"].label = "Localização na obra"
@@ -312,15 +316,33 @@ class BulkContractedLineItemForm(forms.Form):
         max_digits=14,
         decimal_places=3,
     )
+    excess_justification = forms.CharField(
+        required=False,
+        label="Justificativa do excedente (item)",
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "placeholder": "Motivo do excedente deste item (opcional se preenchido no campo geral acima)",
+            }
+        ),
+    )
 
-    def __init__(self, *args, period: MeasurementPeriod, **kwargs):
+    def __init__(self, *args, period: MeasurementPeriod, item_queryset=None, item_choices=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.period = period
-        self.fields["item"].queryset = BudgetItem.objects.filter(
-            project=period.project,
-            is_active=True,
-            is_supply=False,
-        ).order_by("eap_code")
+        self.fields["item"].queryset = (
+            item_queryset
+            if item_queryset is not None
+            else BudgetItem.objects.select_related("unit")
+            .filter(
+                project=period.project,
+                is_active=True,
+                is_supply=False,
+            )
+            .order_by("eap_code")
+        )
+        if item_choices is not None:
+            self.fields["item"].choices = item_choices
         _apply_measurement_item_select_attrs(self.fields["item"])
 
     def clean(self):
@@ -347,11 +369,24 @@ class BulkContractedLineItemForm(forms.Form):
 class BaseBulkContractedLineItemFormSet(BaseFormSet):
     def __init__(self, *args, period: MeasurementPeriod, **kwargs):
         self.period = period
+        self._item_queryset = (
+            BudgetItem.objects.select_related("unit")
+            .filter(
+                project=period.project,
+                is_active=True,
+                is_supply=False,
+            )
+            .order_by("eap_code")
+        )
+        self._items_list = list(self._item_queryset)
+        self._item_choices = [("", "---------")] + [(item.pk, str(item)) for item in self._items_list]
         super().__init__(*args, **kwargs)
 
     def get_form_kwargs(self, index):
         kwargs = super().get_form_kwargs(index)
         kwargs["period"] = self.period
+        kwargs["item_queryset"] = self._item_queryset
+        kwargs["item_choices"] = self._item_choices
         return kwargs
 
     def clean(self):
@@ -452,12 +487,16 @@ class PredefinedEnvironmentMaterialForm(forms.ModelForm):
     def __init__(self, *args, environment_discipline: PredefinedEnvironmentDiscipline, **kwargs):
         super().__init__(*args, **kwargs)
         self.environment_discipline = environment_discipline
-        self.fields["item"].queryset = BudgetItem.objects.filter(
-            project=environment_discipline.environment.project,
-            discipline=environment_discipline.discipline,
-            is_active=True,
-            is_supply=False,
-        ).order_by("eap_code")
+        self.fields["item"].queryset = (
+            BudgetItem.objects.select_related("unit")
+            .filter(
+                project=environment_discipline.environment.project,
+                discipline=environment_discipline.discipline,
+                is_active=True,
+                is_supply=False,
+            )
+            .order_by("eap_code")
+        )
         _apply_measurement_item_select_attrs(self.fields["item"])
         self.fields["item"].label = "Material"
         self.fields["default_quantity"].label = "Quantidade padrao"

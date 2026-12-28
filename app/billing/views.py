@@ -5,8 +5,8 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count
-from django.db.models import Max
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Max, Sum, Value
+from django.db.models.functions import Coalesce
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -45,10 +45,12 @@ from billing.services.measurement_lines import (
 )
 from catalog.models import BudgetItemAdditionalMaterial
 from billing.services.measurement_calc import (
+    _format_br_decimal,
     compute_incc_factor,
+    compute_indexed_total,
     compute_period_totals,
     finalize_period,
-    get_item_cumulative,
+    get_items_cumulative_map,
     refresh_period_excess,
     update_financial_status,
 )
@@ -84,20 +86,6 @@ WORKFLOW_NOTE_FIELDS = {
     "workflow_reopen_finalized": "workflow_note",
     "workflow_return_finalized": "workflow_note",
 }
-
-
-def _compute_indexed_preview(
-    *,
-    total_material: Decimal,
-    total_labor: Decimal,
-    apply_to: str,
-    factor: Decimal,
-) -> Decimal:
-    if apply_to == AdjustmentApplyTo.MATERIAL:
-        return (total_material * factor) + total_labor
-    if apply_to == AdjustmentApplyTo.LABOR:
-        return total_material + (total_labor * factor)
-    return (total_material + total_labor) * factor
 
 
 def _build_additional_materials_map(items) -> dict[str, list[dict[str, str]]]:
@@ -643,9 +631,17 @@ def measurement_detail_view(request, measurement_id: int):
         if line.item_id:
             contracted_lines_by_item.setdefault(line.item_id, []).append(line)
 
+    contracted_items = list(contracted_form.fields["item"].queryset)
+    cumulative_item_ids = set(contracted_lines_by_item.keys()) | {item.id for item in contracted_items}
+    previous_by_item = get_items_cumulative_map(
+        period.project,
+        cumulative_item_ids,
+        period.number - 1,
+    )
+
     for item_id, item_lines in contracted_lines_by_item.items():
         first_line = item_lines[0]
-        previous = get_item_cumulative(period.project, item_id, period.number - 1)
+        previous = previous_by_item.get(item_id, Decimal("0"))
         contracted_qty = (first_line.item.qty_contracted or Decimal("0")) if first_line.item else Decimal("0")
         remaining = contracted_qty - previous
         total_effective = Decimal("0")
@@ -668,7 +664,7 @@ def measurement_detail_view(request, measurement_id: int):
             continue
         effective_qty = contracted_effective_by_line.get(line.id, Decimal("0"))
         excess_qty = contracted_excess_by_line.get(line.id, Decimal("0"))
-        previous = get_item_cumulative(period.project, line.item_id, period.number - 1)
+        previous = previous_by_item.get(line.item_id, Decimal("0"))
         accumulated = previous + period_effective_qty_by_item.get(line.item_id, Decimal("0"))
         contracted_qty = line.item.qty_contracted or Decimal("0")
         balance = contracted_qty - accumulated
@@ -696,15 +692,13 @@ def measurement_detail_view(request, measurement_id: int):
         )
 
     contracted_item_balances: dict[str, str] = {}
-    for item in contracted_form.fields["item"].queryset:
-        previous = get_item_cumulative(period.project, item.id, period.number - 1)
+    for item in contracted_items:
+        previous = previous_by_item.get(item.id, Decimal("0"))
         consumed_in_period = period_effective_qty_by_item.get(item.id, Decimal("0"))
         saldo_antes = (item.qty_contracted or Decimal("0")) - previous - consumed_in_period
         contracted_item_balances[str(item.id)] = str(max(saldo_antes, Decimal("0")))
 
-    contracted_item_additional_materials = _build_additional_materials_map(
-        contracted_form.fields["item"].queryset
-    )
+    contracted_item_additional_materials = _build_additional_materials_map(contracted_items)
     has_active_predefined_environments = (
         PredefinedEnvironment.objects.filter(
             project=period.project,
@@ -732,7 +726,7 @@ def measurement_detail_view(request, measurement_id: int):
     incc_error = ""
     try:
         incc_data = compute_incc_factor(period.project, period.ref_month)
-        indexed_preview = _compute_indexed_preview(
+        indexed_preview = compute_indexed_total(
             total_material=total_material,
             total_labor=total_labor,
             apply_to=incc_data["apply_to"],
@@ -779,6 +773,85 @@ def measurement_detail_view(request, measurement_id: int):
     )
 
 
+def _build_bulk_item_balance_meta(period: MeasurementPeriod, items) -> dict[str, dict[str, str]]:
+    item_list = list(items)
+    if not item_list:
+        return {}
+    item_ids = [item.id for item in item_list]
+    previous_by_item = get_items_cumulative_map(period.project, item_ids, period.number - 1)
+
+    in_period_rows = (
+        MeasurementLine.objects.filter(
+            period=period,
+            line_kind=MeasurementLineKind.CONTRACTED,
+            item_id__in=item_ids,
+        )
+        .values("item_id")
+        .annotate(
+            total_qty=Coalesce(
+                Sum(
+                    ExpressionWrapper(
+                        F("qty_period") - Coalesce(F("excess_qty"), Value(Decimal("0"))),
+                        output_field=DecimalField(max_digits=14, decimal_places=3),
+                    )
+                ),
+                Decimal("0"),
+            )
+        )
+    )
+    in_period_by_item = {row["item_id"]: (row["total_qty"] or Decimal("0")) for row in in_period_rows}
+
+    balance_meta: dict[str, dict[str, str]] = {}
+    for item in item_list:
+        contracted = item.qty_contracted or Decimal("0")
+        previous = previous_by_item.get(item.id, Decimal("0"))
+        in_period = in_period_by_item.get(item.id, Decimal("0"))
+        consumed = previous + in_period
+        available = max(contracted - consumed, Decimal("0"))
+        balance_meta[str(item.id)] = {
+            "eap_code": item.eap_code,
+            "description": item.description,
+            "unit": item.unit.code if item.unit_id else "",
+            "contracted": str(contracted),
+            "consumed": str(consumed),
+            "available": str(available),
+        }
+    return balance_meta
+
+
+def _validate_bulk_excess_requirements(
+    *,
+    common_form,
+    item_formset,
+    balance_meta: dict[str, dict[str, str]],
+) -> bool:
+    shared_justification = (common_form.cleaned_data.get("excess_justification") or "").strip()
+    all_valid = True
+    for item_form in item_formset.valid_item_forms():
+        item = item_form.cleaned_data["item"]
+        qty_period = item_form.cleaned_data["qty_period"]
+        meta = balance_meta.get(str(item.id))
+        available = Decimal(meta["available"]) if meta else Decimal("0")
+        excess_qty = max(qty_period - available, Decimal("0"))
+        row_justification = (item_form.cleaned_data.get("excess_justification") or "").strip()
+        effective_justification = row_justification or shared_justification
+        if excess_qty > 0 and not effective_justification:
+            unit_code = (meta["unit"] if meta else (item.unit.code if item.unit_id else "")).strip()
+            unit_suffix = f" {unit_code}" if unit_code else ""
+            item_form.add_error(
+                "excess_justification",
+                (
+                    f"{item.eap_code} - {item.description}: quantidade "
+                    f"{_format_br_decimal(qty_period, 2)}{unit_suffix} ultrapassa o saldo contratual disponivel "
+                    f"({_format_br_decimal(available, 2)}{unit_suffix}; excedente de "
+                    f"{_format_br_decimal(excess_qty, 2)}{unit_suffix}). "
+                    f"Informe a justificativa nesta linha ou no campo geral."
+                ),
+            )
+            all_valid = False
+    return all_valid
+
+
 @staff_member_required
 def measurement_bulk_materials_add_view(request, measurement_id: int):
     period = get_object_or_404(MeasurementPeriod.objects.select_related("project"), pk=measurement_id)
@@ -790,11 +863,21 @@ def measurement_bulk_materials_add_view(request, measurement_id: int):
     if request.method == "POST":
         common_form = BulkContractedLineCommonForm(request.POST, period=period, prefix="bulk")
         item_formset = BulkContractedLineItemFormSet(request.POST, period=period, prefix="items")
-        if common_form.is_valid() and item_formset.is_valid():
+        bulk_item_balances = _build_bulk_item_balance_meta(period, item_formset._items_list)
+        if common_form.is_valid() and item_formset.is_valid() and _validate_bulk_excess_requirements(
+            common_form=common_form,
+            item_formset=item_formset,
+            balance_meta=bulk_item_balances,
+        ):
+            shared_justification = (common_form.cleaned_data.get("excess_justification") or "").strip()
             try:
                 with transaction.atomic():
                     created_count = 0
                     for item_form in item_formset.valid_item_forms():
+                        row_justification = (
+                            (item_form.cleaned_data.get("excess_justification") or "").strip()
+                            or shared_justification
+                        )
                         add_or_merge_contracted_line(
                             period=period,
                             item=item_form.cleaned_data["item"],
@@ -803,11 +886,14 @@ def measurement_bulk_materials_add_view(request, measurement_id: int):
                             application_date=common_form.cleaned_data.get("application_date"),
                             application_reference=common_form.cleaned_data.get("application_reference", ""),
                             note=common_form.cleaned_data.get("note", ""),
-                            excess_justification=common_form.cleaned_data.get("excess_justification", ""),
+                            excess_justification=row_justification,
                             use_additional_materials=False,
                             created_by=request.user,
+                            defer_rebuild=True,
                         )
                         created_count += 1
+                    if created_count > 0:
+                        rebuild_generated_additional_lines(period=period, created_by=request.user)
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)
@@ -818,6 +904,7 @@ def measurement_bulk_materials_add_view(request, measurement_id: int):
     else:
         common_form = BulkContractedLineCommonForm(period=period, prefix="bulk")
         item_formset = BulkContractedLineItemFormSet(period=period, prefix="items")
+        bulk_item_balances = _build_bulk_item_balance_meta(period, item_formset._items_list)
 
     return render(
         request,
@@ -826,6 +913,7 @@ def measurement_bulk_materials_add_view(request, measurement_id: int):
             "period": period,
             "common_form": common_form,
             "item_formset": item_formset,
+            "bulk_item_balances": bulk_item_balances,
             "today_iso": timezone.localdate().isoformat(),
         },
     )
@@ -846,9 +934,15 @@ def measurement_environment_materials_add_view(request, measurement_id: int):
     if request.method == "POST":
         common_form = EnvironmentMaterialApplicationForm(request.POST, period=period, prefix="env")
         item_formset = BulkContractedLineItemFormSet(request.POST, period=period, prefix="items")
-        if common_form.is_valid() and item_formset.is_valid():
+        bulk_item_balances = _build_bulk_item_balance_meta(period, item_formset._items_list)
+        if common_form.is_valid() and item_formset.is_valid() and _validate_bulk_excess_requirements(
+            common_form=common_form,
+            item_formset=item_formset,
+            balance_meta=bulk_item_balances,
+        ):
             environment = common_form.cleaned_data["environment"]
             discipline = common_form.cleaned_data["environment_discipline"]
+            shared_justification = (common_form.cleaned_data.get("excess_justification") or "").strip()
             try:
                 with transaction.atomic():
                     if not PredefinedEnvironmentDiscipline.objects.filter(
@@ -863,6 +957,10 @@ def measurement_environment_materials_add_view(request, measurement_id: int):
 
                     created_count = 0
                     for item_form in item_formset.valid_item_forms():
+                        row_justification = (
+                            (item_form.cleaned_data.get("excess_justification") or "").strip()
+                            or shared_justification
+                        )
                         add_or_merge_contracted_line(
                             period=period,
                             item=item_form.cleaned_data["item"],
@@ -871,11 +969,14 @@ def measurement_environment_materials_add_view(request, measurement_id: int):
                             application_date=common_form.cleaned_data.get("application_date"),
                             application_reference=common_form.cleaned_data.get("application_reference", ""),
                             note=common_form.cleaned_data.get("note", ""),
-                            excess_justification=common_form.cleaned_data.get("excess_justification", ""),
+                            excess_justification=row_justification,
                             use_additional_materials=False,
                             created_by=request.user,
+                            defer_rebuild=True,
                         )
                         created_count += 1
+                    if created_count > 0:
+                        rebuild_generated_additional_lines(period=period, created_by=request.user)
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)
@@ -934,6 +1035,7 @@ def measurement_environment_materials_add_view(request, measurement_id: int):
             ]
         common_form = EnvironmentMaterialApplicationForm(period=period, prefix="env", initial=initial)
         item_formset = BulkContractedLineItemFormSet(period=period, prefix="items", initial=initial_items)
+        bulk_item_balances = _build_bulk_item_balance_meta(period, item_formset._items_list)
 
     return render(
         request,
@@ -942,6 +1044,7 @@ def measurement_environment_materials_add_view(request, measurement_id: int):
             "period": period,
             "common_form": common_form,
             "item_formset": item_formset,
+            "bulk_item_balances": bulk_item_balances,
             "today_iso": timezone.localdate().isoformat(),
         },
     )

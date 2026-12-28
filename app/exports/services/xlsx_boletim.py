@@ -10,9 +10,13 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from billing.models import MeasurementLineKind, MeasurementPeriod, WorkflowStatus
-from billing.services.measurement_calc import compute_incc_factor, compute_period_totals, get_item_cumulative
+from billing.services.measurement_calc import (
+    compute_incc_factor,
+    compute_indexed_total,
+    compute_period_totals,
+    get_items_cumulative_map,
+)
 from exports.models import ExportStatus, ExportType, MeasurementExport
-from pricing.models import AdjustmentApplyTo
 from utils.excel import atomic_save_workbook, escape_excel_formula
 from utils.paths import get_exports_dir, get_template_path
 
@@ -92,20 +96,7 @@ def _format_factor(value) -> str:
     return f"{_to_decimal(value):.6f}".replace(".", ",")
 
 
-def _compute_indexed_total(
-    *,
-    total_material: Decimal,
-    total_labor: Decimal,
-    apply_to: str,
-    factor: Decimal,
-) -> Decimal:
-    if apply_to == AdjustmentApplyTo.MATERIAL:
-        indexed = (total_material * factor) + total_labor
-    elif apply_to == AdjustmentApplyTo.LABOR:
-        indexed = total_material + (total_labor * factor)
-    else:
-        indexed = (total_material + total_labor) * factor
-    return indexed.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+_compute_indexed_total = compute_indexed_total
 
 
 def _build_render_context(period: MeasurementPeriod) -> dict:
@@ -117,7 +108,7 @@ def _build_render_context(period: MeasurementPeriod) -> dict:
         total_material, total_labor, total_total = compute_period_totals(period.id)
         try:
             incc_data = compute_incc_factor(period.project, period.ref_month)
-            total_indexed = _compute_indexed_total(
+            total_indexed = compute_indexed_total(
                 total_material=total_material,
                 total_labor=total_labor,
                 apply_to=incc_data["apply_to"],
@@ -150,7 +141,7 @@ def _build_render_context(period: MeasurementPeriod) -> dict:
             total_material, total_labor, total_total = compute_period_totals(period.id)
             try:
                 incc_data = compute_incc_factor(period.project, period.ref_month)
-                total_indexed = _compute_indexed_total(
+                total_indexed = compute_indexed_total(
                     total_material=total_material,
                     total_labor=total_labor,
                     apply_to=incc_data["apply_to"],
@@ -279,15 +270,18 @@ def group_measurement_data_by_discipline(period: MeasurementPeriod) -> OrderedDi
         )
     )
 
-    previous_by_item: dict[int, Decimal] = {}
+    previous_by_item = get_items_cumulative_map(
+        period.project,
+        [line.item_id for line in contracted_lines if line.item_id],
+        period.number - 1,
+    )
     running_effective_by_item: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
 
     for line in contracted_lines:
         item = line.item
         if item is None:
             continue
-        if line.item_id not in previous_by_item:
-            previous_by_item[line.item_id] = get_item_cumulative(period.project, line.item_id, period.number - 1)
+        previous_by_item.setdefault(line.item_id, Decimal("0"))
         previous = previous_by_item[line.item_id]
         contracted_qty = _to_decimal(item.qty_contracted)
         period_qty = _to_decimal(line.qty_period)
