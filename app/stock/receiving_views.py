@@ -44,9 +44,18 @@ def receipts_view(request, project_id=None):
         data, lines = invoice.cleaned_data["xml"]
         data.update(destination=invoice.cleaned_data["destination"], received_on=invoice.cleaned_data["received_on"])
         receipt, created = create_receipt(data=data, lines=lines, user=request.user)
+        target_project_id = project_id
         if not created:
-            messages.warning(request, "Esta chave ja foi importada. Confira o recebimento existente.")
-        return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+            receipt_project_id = receipt.destination.project_id
+            if project_id is not None and receipt_project_id != project_id:
+                target_project_id = receipt_project_id
+                messages.warning(
+                    request,
+                    "Esta chave ja foi importada em outro destino. Confira o recebimento existente.",
+                )
+            else:
+                messages.warning(request, "Esta chave ja foi importada. Confira o recebimento existente.")
+        return redirect(stock_url(target_project_id, "receipt_review", receipt.pk))
     if action == "manual" and items.is_valid() and manual_valid:
         lines = [
             dict(number=number, material=row["material"], new_material_unit=row["new_material_unit"],
@@ -60,9 +69,13 @@ def receipts_view(request, project_id=None):
         except ValidationError as exc:
             manual.add_error(None, exc)
         else:
+            target_project_id = project_id
             if not created:
+                receipt_project_id = receipt.destination.project_id
+                if project_id is not None and receipt_project_id != project_id:
+                    target_project_id = receipt_project_id
                 messages.warning(request, "Este formulario ja gerou um recebimento. Confira o registro existente.")
-            return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+            return redirect(stock_url(target_project_id, "receipt_review", receipt.pk))
     receipts = StockReceipt.objects.defer("original_xml").select_related("destination").annotate(
         item_count=Count("items"), destination_count=Count("items__movement__location", distinct=True),
     )

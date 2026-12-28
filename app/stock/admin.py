@@ -5,6 +5,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
+from django.utils.html import format_html
 
 from stock.forms import QuickStockTransferForm, StockMovementAdminForm
 from stock.initial_import import cancel_initial_stock_import, confirm_initial_stock_import, parse_initial_stock_file
@@ -175,6 +176,8 @@ class StockBalanceAdmin(admin.ModelAdmin):
 
 
 class _ConfirmedReadOnlyInlineMixin:
+    classes = ("stock-import-inline",)
+
     def _is_parent_confirmed(self, obj):
         return bool(obj and getattr(obj, "status", None) == "CONFIRMED")
 
@@ -193,120 +196,158 @@ class _ConfirmedReadOnlyInlineMixin:
             return False
         return super().has_delete_permission(request, obj)
 
+    @admin.display(description="Mensagem / Erro")
+    def error_message_display(self, obj):
+        if obj and obj.error_message:
+            return format_html('<span class="stock-inline-error">{}</span>', obj.error_message)
+        return "-"
+
 
 class InitialStockImportItemInline(_ConfirmedReadOnlyInlineMixin, admin.TabularInline):
     model = InitialStockImportItem
     extra = 0
+    autocomplete_fields = ("material",)
     fields = (
         "row_number",
-        "original_code",
-        "original_category",
-        "original_subcategory",
-        "original_item_type",
-        "original_description",
-        "original_brand",
-        "original_unit",
-        "raw_quantity",
-        "confirmed_quantity",
+        "spreadsheet_item_summary",
         "material",
+        "confirmed_quantity",
         "status",
         "planned_action",
-        "error_message",
+        "error_message_display",
         "stock_movement",
     )
     readonly_fields = (
         "row_number",
-        "original_code",
-        "original_category",
-        "original_subcategory",
-        "original_item_type",
-        "original_description",
-        "original_brand",
-        "original_unit",
-        "raw_quantity",
+        "spreadsheet_item_summary",
         "planned_action",
-        "error_message",
+        "error_message_display",
         "stock_movement",
     )
+
+    @admin.display(description="Item da planilha")
+    def spreadsheet_item_summary(self, obj):
+        if not obj:
+            return "-"
+        meta_parts = []
+        if obj.original_brand:
+            meta_parts.append(f"Marca: {obj.original_brand}")
+        if obj.original_category:
+            meta_parts.append(obj.original_category)
+        if obj.original_unit or obj.raw_quantity:
+            meta_parts.append(f"Planilha: {obj.raw_quantity or '-'} {obj.original_unit or ''}".strip())
+        meta = " | ".join(meta_parts)
+        return format_html(
+            '{}{}<span class="stock-inline-item-meta">{}</span>',
+            format_html('<span class="stock-inline-item-code">{}</span>', obj.original_code) if obj.original_code else "",
+            format_html('<span class="stock-inline-item-desc">{}</span>', obj.original_description or "-"),
+            meta or "-",
+        )
 
 
 class StockImportItemInline(_ConfirmedReadOnlyInlineMixin, admin.TabularInline):
     model = StockImportItem
     extra = 0
+    autocomplete_fields = ("material",)
     fields = (
         "row_number",
-        "original_code",
-        "supplier_code",
-        "original_description",
-        "original_brand",
-        "original_supplier",
-        "original_unit",
-        "raw_quantity",
-        "original_quantity",
-        "unit_price",
-        "total_price",
+        "spreadsheet_item_summary",
+        "prices_display",
         "material",
         "confirmed_quantity",
         "status",
-        "error_message",
+        "error_message_display",
         "manual_adjustment",
         "note",
         "stock_movement",
     )
     readonly_fields = (
         "row_number",
-        "original_code",
-        "supplier_code",
-        "original_description",
-        "original_brand",
-        "original_supplier",
-        "original_unit",
-        "raw_quantity",
-        "original_quantity",
-        "unit_price",
-        "total_price",
-        "error_message",
+        "spreadsheet_item_summary",
+        "prices_display",
+        "error_message_display",
         "stock_movement",
     )
+
+    @admin.display(description="Item da planilha")
+    def spreadsheet_item_summary(self, obj):
+        if not obj:
+            return "-"
+        meta_parts = []
+        if obj.supplier_code:
+            meta_parts.append(f"Forn.: {obj.supplier_code}")
+        if obj.original_brand:
+            meta_parts.append(f"Marca: {obj.original_brand}")
+        if obj.raw_quantity or obj.original_unit:
+            meta_parts.append(f"Planilha: {obj.raw_quantity or '-'} {obj.original_unit or ''}".strip())
+        meta = " | ".join(meta_parts)
+        return format_html(
+            '{}{}<span class="stock-inline-item-meta">{}</span>',
+            format_html('<span class="stock-inline-item-code">{}</span>', obj.original_code) if obj.original_code else "",
+            format_html('<span class="stock-inline-item-desc">{}</span>', obj.original_description or "-"),
+            meta or "-",
+        )
+
+    @admin.display(description="Valores")
+    def prices_display(self, obj):
+        if not obj or (obj.unit_price is None and obj.total_price is None):
+            return "-"
+        unit_txt = f"Unit.: {obj.unit_price}" if obj.unit_price is not None else ""
+        total_txt = f"Total: {obj.total_price}" if obj.total_price is not None else ""
+        if unit_txt and total_txt:
+            return format_html("{}<br><span class=\"stock-inline-item-meta\">{}</span>", unit_txt, total_txt)
+        return unit_txt or total_txt
 
 
 class StockTransferImportItemInline(_ConfirmedReadOnlyInlineMixin, admin.TabularInline):
     model = StockTransferImportItem
     extra = 0
+    autocomplete_fields = ("material",)
     fields = (
         "row_number",
-        "original_code",
-        "original_description",
-        "original_brand",
-        "original_unit",
-        "raw_quantity",
-        "confirmed_quantity",
+        "spreadsheet_item_summary",
         "material",
-        "unit_display",
-        "available_quantity",
+        "available_with_unit",
+        "confirmed_quantity",
         "status",
-        "error_message",
+        "error_message_display",
         "note",
         "transfer_movement",
     )
     readonly_fields = (
         "row_number",
-        "original_code",
-        "original_description",
-        "original_brand",
-        "original_unit",
-        "raw_quantity",
-        "unit_display",
-        "available_quantity",
-        "error_message",
+        "spreadsheet_item_summary",
+        "available_with_unit",
+        "error_message_display",
         "transfer_movement",
     )
 
-    @admin.display(description="Unidade")
-    def unit_display(self, obj):
-        if obj and obj.material_id:
-            return obj.material.unit.code
-        return "-"
+    @admin.display(description="Item da planilha")
+    def spreadsheet_item_summary(self, obj):
+        if not obj:
+            return "-"
+        meta_parts = []
+        if obj.original_brand:
+            meta_parts.append(f"Marca: {obj.original_brand}")
+        if obj.raw_quantity or obj.original_unit:
+            meta_parts.append(f"Planilha: {obj.raw_quantity or '-'} {obj.original_unit or ''}".strip())
+        meta = " | ".join(meta_parts)
+        return format_html(
+            '{}{}<span class="stock-inline-item-meta">{}</span>',
+            format_html('<span class="stock-inline-item-code">{}</span>', obj.original_code) if obj.original_code else "",
+            format_html('<span class="stock-inline-item-desc">{}</span>', obj.original_description or "-"),
+            meta or "-",
+        )
+
+    @admin.display(description="Saldo origem")
+    def available_with_unit(self, obj):
+        if not obj or obj.available_quantity is None:
+            return "-"
+        unit_code = obj.material.unit.code if obj.material_id else (obj.original_unit or "")
+        return f"{obj.available_quantity} {unit_code}".strip()
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("material", "material__unit")
 
 
 @admin.register(InitialStockImport)
@@ -337,6 +378,9 @@ class InitialStockImportAdmin(admin.ModelAdmin):
     )
     inlines = [InitialStockImportItemInline]
     actions = ("parse_selected_imports", "confirm_selected_imports", "cancel_selected_imports")
+
+    class Media:
+        css = {"all": ("stock/admin_stock_import_inline.css",)}
 
     def get_readonly_fields(self, request, obj=None):
         fields = list(super().get_readonly_fields(request, obj))
@@ -423,6 +467,9 @@ class StockImportAdmin(admin.ModelAdmin):
     )
     inlines = [StockImportItemInline]
     actions = ("parse_selected_imports", "confirm_selected_imports", "cancel_selected_imports")
+
+    class Media:
+        css = {"all": ("stock/admin_stock_import_inline.css",)}
 
     def get_readonly_fields(self, request, obj=None):
         fields = list(super().get_readonly_fields(request, obj))
@@ -512,6 +559,9 @@ class StockTransferImportAdmin(admin.ModelAdmin):
         "confirm_selected_transfers",
         "cancel_selected_transfers",
     )
+
+    class Media:
+        css = {"all": ("stock/admin_stock_import_inline.css",)}
 
     def get_readonly_fields(self, request, obj=None):
         fields = list(super().get_readonly_fields(request, obj))

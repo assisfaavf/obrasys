@@ -21,9 +21,23 @@ def parse_date(value):
         return None
 
 
+def _parse_positive_int(value) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
 def get_stock_by_location_report(filters: dict) -> dict:
     show_zero = truthy(filters.get("show_zero"))
-    location_id = filters.get("stock_location") or ""
+    raw_location = filters.get("stock_location") or ""
+    location_id = _parse_positive_int(raw_location)
+    if raw_location and location_id is None:
+        return {"rows": [], "total_quantity": Decimal("0")}
+    project_id = _parse_positive_int(filters.get("project_id"))
     materials = _filtered_materials(filters)
     balances = (
         StockBalance.objects.select_related("material__unit", "location")
@@ -35,8 +49,8 @@ def get_stock_by_location_report(filters: dict) -> dict:
             "location__name",
         )
     )
-    if filters.get("project_id"):
-        balances = balances.filter(location__project_id=filters["project_id"])
+    if project_id:
+        balances = balances.filter(location__project_id=project_id)
     if location_id:
         balances = balances.filter(location_id=location_id)
     if not show_zero:
@@ -55,8 +69,12 @@ def get_stock_by_location_report(filters: dict) -> dict:
 
 def get_stock_by_material_report(filters: dict) -> dict:
     show_zero = truthy(filters.get("show_zero"))
-    material_id = filters.get("material") or ""
-    location_id = filters.get("stock_location") or ""
+    raw_material = filters.get("material") or ""
+    raw_location = filters.get("stock_location") or ""
+    material_id = _parse_positive_int(raw_material)
+    location_id = _parse_positive_int(raw_location)
+    if (raw_material and material_id is None) or (raw_location and location_id is None):
+        return {"rows": [], "total_quantity": Decimal("0"), "unit": ""}
     materials = _filtered_materials(filters)
     if material_id:
         materials = materials.filter(id=material_id)
@@ -73,8 +91,10 @@ def get_stock_by_material_report(filters: dict) -> dict:
 
     rows = [_balance_row(balance) for balance in balances]
     if show_zero and material_id:
-        rows.extend(_missing_material_zero_rows(materials.get(id=material_id), location_id, rows))
-        rows.sort(key=lambda row: (row["material_name"], row["location_name"]))
+        target_material = materials.filter(id=material_id).first()
+        if target_material is not None:
+            rows.extend(_missing_material_zero_rows(target_material, location_id, rows))
+            rows.sort(key=lambda row: (row["material_name"], row["location_name"]))
 
     total_quantity = sum((row["quantity"] for row in rows), Decimal("0"))
     return {
@@ -86,18 +106,23 @@ def get_stock_by_material_report(filters: dict) -> dict:
 
 def get_stock_matrix_report(filters: dict) -> dict:
     show_zero = truthy(filters.get("show_zero"))
+    raw_location = filters.get("stock_location") or ""
+    location_id = _parse_positive_int(raw_location)
+    if raw_location and location_id is None:
+        return {"locations": [], "rows": []}
     locations = StockLocation.objects.filter(is_active=True).order_by("location_type", "name", "code")
     balances = (
         StockBalance.objects.select_related("material__unit", "location")
         .filter(material__in=_filtered_materials(filters), location__in=locations)
         .order_by("material__category", "material__subcategory", "material__name")
     )
-    if filters.get("stock_location"):
-        balances = balances.filter(location_id=filters["stock_location"])
-        locations = locations.filter(id=filters["stock_location"])
+    if location_id:
+        balances = balances.filter(location_id=location_id)
+        locations = locations.filter(id=location_id)
     if not show_zero:
         balances = balances.filter(quantity__gt=0)
 
+    locations = list(locations)
     rows_by_material = {}
     for balance in balances:
         material = balance.material
@@ -115,7 +140,6 @@ def get_stock_matrix_report(filters: dict) -> dict:
         row["quantities"][balance.location_id] = balance.quantity
         row["total"] += balance.quantity
 
-    locations = list(locations)
     rows = list(rows_by_material.values())
     for row in rows:
         row["cells"] = [row["quantities"][location.id] for location in locations]
@@ -123,6 +147,20 @@ def get_stock_matrix_report(filters: dict) -> dict:
 
 
 def get_stock_movements_report(filters: dict) -> dict:
+    raw_material = filters.get("material") or ""
+    raw_location = filters.get("stock_location") or ""
+    raw_user = filters.get("user") or ""
+    material_id = _parse_positive_int(raw_material)
+    location_id = _parse_positive_int(raw_location)
+    user_id = _parse_positive_int(raw_user)
+    project_id = _parse_positive_int(filters.get("project_id"))
+    if (
+        (raw_material and material_id is None)
+        or (raw_location and location_id is None)
+        or (raw_user and user_id is None)
+    ):
+        return {"rows": [], "total_quantity": Decimal("0"), "count": 0}
+
     movements = StockMovement.objects.select_related(
         "material__unit",
         "location",
@@ -130,18 +168,17 @@ def get_stock_movements_report(filters: dict) -> dict:
         "target_material",
         "created_by",
     ).order_by("-occurred_at", "-id")
-    if filters.get("project_id"):
-        project = filters["project_id"]
-        movements = movements.filter(Q(location__project_id=project) | Q(target_location__project_id=project))
+    if project_id:
+        movements = movements.filter(Q(location__project_id=project_id) | Q(target_location__project_id=project_id))
 
-    if filters.get("material"):
-        movements = movements.filter(material_id=filters["material"])
-    if filters.get("stock_location"):
-        movements = movements.filter(Q(location_id=filters["stock_location"]) | Q(target_location_id=filters["stock_location"]))
+    if material_id:
+        movements = movements.filter(material_id=material_id)
+    if location_id:
+        movements = movements.filter(Q(location_id=location_id) | Q(target_location_id=location_id))
     if filters.get("movement_type"):
         movements = movements.filter(movement_type=filters["movement_type"])
-    if filters.get("user"):
-        movements = movements.filter(created_by_id=filters["user"])
+    if user_id:
+        movements = movements.filter(created_by_id=user_id)
 
     date_from = parse_date(filters.get("date_from"))
     if date_from:
@@ -175,8 +212,12 @@ def _filtered_materials(filters: dict):
         materials = materials.filter(is_supply=True)
     elif filters.get("stock_kind") == "material":
         materials = materials.filter(is_supply=False)
-    if filters.get("material"):
-        materials = materials.filter(id=filters["material"])
+    raw_material = filters.get("material")
+    if raw_material:
+        material_id = _parse_positive_int(raw_material)
+        if material_id is None:
+            return materials.none()
+        materials = materials.filter(id=material_id)
     if filters.get("material_name"):
         materials = materials.filter(name__icontains=filters["material_name"])
     if filters.get("category"):
@@ -234,7 +275,9 @@ def _movement_row(movement: StockMovement) -> dict:
 
 
 def _missing_location_zero_rows(materials, location_id, existing_rows: list[dict]) -> list[dict]:
-    location = StockLocation.objects.get(id=location_id)
+    location = StockLocation.objects.filter(id=location_id).first()
+    if location is None:
+        return []
     existing_material_ids = {row["material"].id for row in existing_rows}
     return [_zero_balance_row(material, location) for material in materials.exclude(id__in=existing_material_ids)]
 

@@ -1,0 +1,143 @@
+/* Balanced, non-overflowing tabular inline layout for stock import review screens. */
+.stock-import-inline .tabular.inline-related {
+  overflow-x: auto;
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+.stock-import-inline .tabular.inline-related fieldset.module {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.stock-import-inline table {
+  width: 100%;
+  min-width: 960px;
+  border-collapse: collapse;
+}
+
+/* Remove Django Admin's redundant str(obj) title row that bloats row height. */
+.stock-import-inline tr.has_original td.original p {
+  display: none;
+}
+
+.stock-import-inline tr.has_original td {
+  padding-top: 10px !important;
+}
+
+.stock-import-inline td.original {
+  width: 0;
+  padding: 0 !important;
+  border-right: 0;
+}
+
+.stock-import-inline thead th {
+  white-space: nowrap;
+  padding: 8px 10px;
+  font-size: 11px;
+  vertical-align: bottom;
+}
+
+.stock-import-inline tbody td {
+  padding: 10px 8px;
+  vertical-align: middle;
+}
+
+.stock-import-inline td.field-row_number,
+.stock-import-inline th.column-row_number {
+  width: 48px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.stock-import-inline td.field-spreadsheet_item_summary {
+  min-width: 220px;
+  max-width: 300px;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.stock-inline-item-code {
+  display: inline-block;
+  font-weight: 600;
+  font-size: 12px;
+  margin-right: 6px;
+  white-space: nowrap;
+}
+
+.stock-inline-item-desc {
+  display: block;
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.stock-inline-item-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--body-quiet-color, #999);
+}
+
+.stock-import-inline td.field-material {
+  min-width: 240px;
+  max-width: 290px;
+}
+
+.stock-import-inline td.field-material .related-widget-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  max-width: 285px;
+}
+
+.stock-import-inline td.field-material .select2-container,
+.stock-import-inline td.field-material select {
+  width: 220px !important;
+  min-width: 190px !important;
+  max-width: 230px !important;
+}
+
+.stock-import-inline td.field-available_with_unit,
+.stock-import-inline td.field-prices_display {
+  white-space: nowrap;
+  min-width: 95px;
+}
+
+.stock-import-inline td.field-confirmed_quantity input {
+  width: 92px;
+  box-sizing: border-box;
+  text-align: right;
+}
+
+.stock-import-inline td.field-status select {
+  width: 148px;
+  max-width: 155px;
+  box-sizing: border-box;
+}
+
+.stock-import-inline td.field-error_message_display {
+  min-width: 190px;
+  max-width: 260px;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.stock-inline-error {
+  color: var(--error-fg, #e06c75);
+  font-weight: 600;
+}
+
+.stock-import-inline td.field-note input,
+.stock-import-inline td.field-note textarea {
+  width: 155px;
+  max-width: 170px;
+  box-sizing: border-box;
+}
+
+.stock-import-inline td.field-transfer_movement,
+.stock-import-inline td.field-stock_movement,
+.stock-import-inline td.field-planned_action {
+  white-space: nowrap;
+  font-size: 12px;
+}

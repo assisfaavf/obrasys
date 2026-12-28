@@ -126,3 +126,37 @@ class ApiReadOnlyTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(response.data["results"][0]["responsible_name"], "Engenheiro")
+
+    def test_invalid_query_params_return_400_instead_of_500(self):
+        self.api_client.force_authenticate(self.user)
+
+        invalid_requests = [
+            (reverse("api:budgetitem-list"), {"project": "abc"}, "project"),
+            (reverse("api:budgetitem-list"), {"project": "0"}, "project"),
+            (reverse("api:budgetitem-list"), {"is_active": "talvez"}, "is_active"),
+            (reverse("api:projectstage-list"), {"project": "-5"}, "project"),
+            (reverse("api:projectstage-list"), {"is_active": "invalido"}, "is_active"),
+            (reverse("api:measurementperiod-list"), {"project": "nao-numerico"}, "project"),
+            (reverse("api:dailyworklog-list"), {"project": "xyz"}, "project"),
+            (reverse("api:dailyworklog-list"), {"log_date": "15/04/2026"}, "log_date"),
+        ]
+
+        for url, params, expected_field in invalid_requests:
+            with self.subTest(url=url, params=params):
+                response = self.api_client.get(url, params)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(expected_field, response.data)
+
+    def test_valid_boolean_and_date_query_params_filter_properly(self):
+        self.api_client.force_authenticate(self.user)
+
+        active_response = self.api_client.get(reverse("api:budgetitem-list"), {"is_active": "true"})
+        inactive_response = self.api_client.get(reverse("api:budgetitem-list"), {"is_active": "0"})
+        log_date_response = self.api_client.get(reverse("api:dailyworklog-list"), {"log_date": "2026-04-15"})
+
+        self.assertEqual(active_response.status_code, 200)
+        self.assertEqual(len(active_response.data["results"]), 1)
+        self.assertEqual(inactive_response.status_code, 200)
+        self.assertEqual(len(inactive_response.data["results"]), 0)
+        self.assertEqual(log_date_response.status_code, 200)
+        self.assertEqual(len(log_date_response.data["results"]), 1)

@@ -1,5 +1,3 @@
-import csv
-import io
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
@@ -7,8 +5,8 @@ from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
-from openpyxl import load_workbook
 
 from stock.models import (
     Material,
@@ -20,31 +18,23 @@ from stock.models import (
     StockMovementType,
 )
 from stock.services import register_stock_movement
+from stock.spreadsheet_utils import parse_spreadsheet_decimal, read_csv_dict_rows, read_xlsx_dict_rows
 
 QTY_Q = Decimal("0.001")
 
 
 COLUMN_ALIASES = {
-    "code": {"codigo", "cod", "codigo interno", "cod interno", "sku", "material"},
+    "code": {"codigo", "cod", "codigo interno", "cod interno", "sku", "codigo item", "cod item", "material codigo"},
     "supplier_code": {"codigo fornecedor", "cod fornecedor", "ref fornecedor", "referencia"},
-    "description": {"descricao", "descrição", "item", "produto", "material descricao", "nome"},
+    "description": {"descricao", "descrição", "item", "produto", "material", "material descricao", "nome", "item descricao"},
+    "brand": {"marca", "fabricante", "fab"},
     "unit": {"unidade", "un", "und", "um"},
     "quantity": {"quantidade", "qtd", "qtde", "qty"},
-    "unit_price": {"valor unitario", "preco unitario", "preço unitário", "unitario", "vl unit"},
-    "total_price": {"valor total", "preco total", "preço total", "total"},
+    "unit_price": {"valor unitario", "preco unitario", "preço unitário", "unitario", "vl unit", "valor unit", "valor_unitario"},
+    "total_price": {"valor total", "preco total", "preço total", "total", "valor_total"},
     "supplier": {"fornecedor"},
     "note": {"observacao", "observação", "obs", "nota"},
 }
-
-COLUMN_ALIASES.update(
-    {
-        "code": COLUMN_ALIASES["code"] | {"codigo item", "cod item", "item", "material codigo"},
-        "description": COLUMN_ALIASES["description"] | {"produto", "material", "item descricao"},
-        "brand": {"marca", "fabricante", "fab"},
-        "unit_price": COLUMN_ALIASES["unit_price"] | {"valor unit", "valor_unitario"},
-        "total_price": COLUMN_ALIASES["total_price"] | {"valor_total"},
-    }
-)
 
 
 def normalize_description(value: str) -> str:
@@ -54,7 +44,21 @@ def normalize_description(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def _sync_batch_fields(target, source, fields: tuple[str, ...]) -> None:
+    if target is source:
+        return
+    for field in fields:
+        setattr(target, field, getattr(source, field))
+
+
+@transaction.atomic
 def parse_stock_import_file(import_batch: StockImport) -> list[StockImportItem]:
+    original_batch = import_batch
+    import_batch = (
+        StockImport.objects.select_for_update(of=("self",))
+        .select_related("destination_location")
+        .get(pk=import_batch.pk)
+    )
     if import_batch.status == StockImportStatus.CONFIRMED:
         raise ValidationError("Importacao confirmada nao pode ser relida.")
     if import_batch.status == StockImportStatus.CANCELLED:
@@ -83,6 +87,11 @@ def parse_stock_import_file(import_batch: StockImport) -> list[StockImportItem]:
             "updated_at",
         ]
     )
+    _sync_batch_fields(
+        original_batch,
+        import_batch,
+        ("status", "processed_at", "total_rows", "total_valid_items", "total_error_items", "updated_at"),
+    )
     return created_items
 
 
@@ -90,8 +99,14 @@ def match_import_items(import_batch: StockImport) -> list[StockImportItem]:
     return prepare_stock_import_items(import_batch)
 
 
+@transaction.atomic
 def prepare_stock_import_items(import_batch: StockImport) -> list[StockImportItem]:
-    import_batch = StockImport.objects.get(pk=import_batch.pk)
+    original_batch = import_batch
+    import_batch = (
+        StockImport.objects.select_for_update(of=("self",))
+        .select_related("destination_location")
+        .get(pk=import_batch.pk)
+    )
     if import_batch.status == StockImportStatus.CONFIRMED:
         raise ValidationError("Importacao ja confirmada.")
     if import_batch.status == StockImportStatus.CANCELLED:
@@ -118,6 +133,11 @@ def prepare_stock_import_items(import_batch: StockImport) -> list[StockImportIte
             "total_error_items",
             "updated_at",
         ]
+    )
+    _sync_batch_fields(
+        original_batch,
+        import_batch,
+        ("status", "processed_at", "total_valid_items", "total_error_items", "updated_at"),
     )
     return prepared_items
 
@@ -156,6 +176,7 @@ def validate_import_batch(import_batch: StockImport) -> list[str]:
 
 @transaction.atomic
 def confirm_stock_import(import_batch: StockImport, user=None) -> list[StockImportItem]:
+    original_batch = import_batch
     import_batch = (
         StockImport.objects.select_for_update(of=("self",))
         .select_related("destination_location")
@@ -194,47 +215,71 @@ def confirm_stock_import(import_batch: StockImport, user=None) -> list[StockImpo
     import_batch.confirmed_at = timezone.now()
     import_batch.total_movements_created = len(confirmed_items)
     import_batch.save(update_fields=["status", "confirmed_at", "total_movements_created", "updated_at"])
+    _sync_batch_fields(
+        original_batch,
+        import_batch,
+        ("status", "confirmed_at", "total_movements_created", "total_valid_items", "total_error_items", "processed_at", "updated_at"),
+    )
     return confirmed_items
 
 
 @transaction.atomic
 def cancel_stock_import(import_batch: StockImport) -> StockImport:
+    original_batch = import_batch
     import_batch = StockImport.objects.select_for_update(of=("self",)).get(pk=import_batch.pk)
     if import_batch.status == StockImportStatus.CONFIRMED:
         raise ValidationError("Importacao confirmada nao pode ser cancelada nesta etapa.")
     import_batch.status = StockImportStatus.CANCELLED
     import_batch.save(update_fields=["status", "updated_at"])
+    _sync_batch_fields(original_batch, import_batch, ("status", "updated_at"))
     return import_batch
 
 
+def _eligible_materials_for_batch(import_batch: StockImport):
+    destination = getattr(import_batch, "destination_location", None)
+    dest_project_id = getattr(destination, "project_id", None) if destination else import_batch.project_id
+    if dest_project_id is None:
+        return Material.objects.filter(is_active=True, project__isnull=True)
+    return Material.objects.filter(
+        Q(project_id=dest_project_id) | Q(project__isnull=True),
+        is_active=True,
+    ).order_by("-project_id", "id")
+
+
 def find_material_for_import_item(item: StockImportItem) -> Material | None:
+    candidates = _eligible_materials_for_batch(item.import_batch)
     if item.original_code:
-        material = Material.objects.filter(code__iexact=item.original_code, is_active=True).first()
+        material = candidates.filter(code__iexact=item.original_code).first()
         if material:
             return material
 
     if item.supplier_code:
-        material = Material.objects.filter(code__iexact=item.supplier_code, is_active=True).first()
+        material = candidates.filter(code__iexact=item.supplier_code).first()
         if material:
             return material
 
     if item.original_description:
-        material = Material.objects.filter(name__iexact=item.original_description, is_active=True).first()
+        material = candidates.filter(name__iexact=item.original_description).first()
         if material:
             return material
 
         normalized = normalize_description(item.original_description)
-        alias = (
-            MaterialAlias.objects.select_related("material")
-            .filter(normalized_alias=normalized, material__is_active=True)
-            .filter(supplier__in=["", item.import_batch.supplier])
-            .order_by("-supplier", "id")
-            .first()
+        destination = getattr(item.import_batch, "destination_location", None)
+        dest_project_id = getattr(destination, "project_id", None) if destination else item.import_batch.project_id
+        alias_qs = MaterialAlias.objects.select_related("material").filter(
+            normalized_alias=normalized,
+            material__is_active=True,
+            supplier__in=["", item.import_batch.supplier],
         )
+        if dest_project_id is None:
+            alias_qs = alias_qs.filter(material__project__isnull=True)
+        else:
+            alias_qs = alias_qs.filter(Q(material__project_id=dest_project_id) | Q(material__project__isnull=True))
+        alias = alias_qs.order_by("-supplier", "id").first()
         if alias:
             return alias.material
 
-        for material in Material.objects.filter(is_active=True).only("id", "name"):
+        for material in candidates.only("id", "name", "project_id"):
             if normalize_description(material.name) == normalized:
                 return material
 
@@ -251,34 +296,11 @@ def _read_rows(import_batch: StockImport) -> list[tuple[int, dict[str, str]]]:
 
 
 def _read_csv_rows(import_batch: StockImport) -> list[tuple[int, dict[str, str]]]:
-    import_batch.original_file.open("rb")
-    try:
-        raw = import_batch.original_file.read()
-    finally:
-        import_batch.original_file.close()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    reader = csv.DictReader(io.StringIO(text))
-    return _normalize_dict_rows(list(reader), first_data_row=2)
+    return _normalize_dict_rows(read_csv_dict_rows(import_batch.original_file), first_data_row=2)
 
 
 def _read_xlsx_rows(import_batch: StockImport) -> list[tuple[int, dict[str, str]]]:
-    import_batch.original_file.open("rb")
-    try:
-        workbook = load_workbook(import_batch.original_file, read_only=True, data_only=True)
-        sheet = workbook.active
-        rows = list(sheet.iter_rows(values_only=True))
-    finally:
-        import_batch.original_file.close()
-    if not rows:
-        return []
-    headers = [str(value or "") for value in rows[0]]
-    dict_rows = []
-    for row in rows[1:]:
-        dict_rows.append({headers[index]: row[index] if index < len(row) else "" for index in range(len(headers))})
-    return _normalize_dict_rows(dict_rows, first_data_row=2)
+    return _normalize_dict_rows(read_xlsx_dict_rows(import_batch.original_file), first_data_row=2)
 
 
 def _normalize_dict_rows(rows: list[dict], *, first_data_row: int) -> list[tuple[int, dict[str, str]]]:
@@ -341,6 +363,13 @@ def _validate_item(item: StockImportItem) -> None:
         item.error_message = "Material nao identificado."
         item.confirmed_quantity = None
         return
+    destination = getattr(item.import_batch, "destination_location", None)
+    dest_project_id = getattr(destination, "project_id", None) if destination else item.import_batch.project_id
+    if item.material.project_id is not None and item.material.project_id != dest_project_id:
+        item.status = StockImportItemStatus.PENDING_MATERIAL
+        item.error_message = "Material pertence ao catalogo de outra obra."
+        item.confirmed_quantity = None
+        return
 
     quantity = item.confirmed_quantity if item.confirmed_quantity is not None else item.original_quantity
     if quantity is None:
@@ -389,17 +418,7 @@ def _has_unit_divergence(item: StockImportItem) -> bool:
 
 
 def _parse_decimal(value, *, allow_empty: bool = False, places: Decimal = QTY_Q) -> Decimal | None:
-    if value is None or str(value).strip() == "":
-        return None if allow_empty else None
-    text = str(value).strip()
-    if "," in text and "." in text:
-        text = text.replace(".", "").replace(",", ".")
-    elif "," in text:
-        text = text.replace(",", ".")
-    try:
-        return Decimal(text).quantize(places)
-    except (InvalidOperation, ValueError):
-        return None
+    return parse_spreadsheet_decimal(value, places=places)
 
 
 def q_qty(value) -> Decimal:

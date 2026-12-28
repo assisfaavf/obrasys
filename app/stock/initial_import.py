@@ -1,14 +1,11 @@
-import csv
-import io
 import re
 import unicodedata
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
-from openpyxl import load_workbook
 
 from catalog.models import Unit
 from stock.models import (
@@ -22,6 +19,7 @@ from stock.models import (
     StockMovementType,
 )
 from stock.services import register_stock_movement
+from stock.spreadsheet_utils import parse_spreadsheet_decimal, read_csv_dict_rows, read_xlsx_dict_rows
 
 
 COLUMN_ALIASES = {
@@ -50,7 +48,17 @@ def normalize_column(value: str) -> str:
     return normalize_text(value).replace(" ", "_")
 
 
+def _sync_initial_fields(target, source, fields: tuple[str, ...]) -> None:
+    if target is source:
+        return
+    for field in fields:
+        setattr(target, field, getattr(source, field))
+
+
+@transaction.atomic
 def parse_initial_stock_file(import_batch: InitialStockImport) -> list[InitialStockImportItem]:
+    original_batch = import_batch
+    import_batch = InitialStockImport.objects.select_for_update(of=("self",)).get(pk=import_batch.pk)
     if import_batch.status == InitialStockImportStatus.CONFIRMED:
         raise ValidationError("Importacao confirmada nao pode ser relida.")
     if not import_batch.original_file:
@@ -79,6 +87,18 @@ def parse_initial_stock_file(import_batch: InitialStockImport) -> list[InitialSt
             "updated_at",
         ]
     )
+    _sync_initial_fields(
+        original_batch,
+        import_batch,
+        (
+            "status",
+            "total_rows",
+            "total_materials_created",
+            "total_materials_updated",
+            "total_movements_created",
+            "updated_at",
+        ),
+    )
     return items
 
 
@@ -88,8 +108,12 @@ def validate_initial_stock_import(import_batch: InitialStockImport) -> list[str]
         return ["Importacao ja confirmada."]
     if import_batch.status == InitialStockImportStatus.CANCELLED:
         errors.append("Importacao cancelada nao pode ser confirmada.")
-    if not _destination_location(import_batch):
-        errors.append("Estoque central de destino nao encontrado.")
+    if not _destination_location(import_batch, create_if_missing=False):
+        if StockLocation.objects.filter(code="CENTRAL", is_active=False).exists():
+            errors.append("Estoque central 'CENTRAL' esta inativo.")
+        else:
+            # Allow confirm to bootstrap CENTRAL when none exists at all.
+            pass
 
     active_items = list(import_batch.items.exclude(status=InitialStockImportItemStatus.IGNORED).order_by("row_number"))
     for item in active_items:
@@ -104,12 +128,15 @@ def validate_initial_stock_import(import_batch: InitialStockImport) -> list[str]
 
 @transaction.atomic
 def confirm_initial_stock_import(import_batch: InitialStockImport, user=None) -> dict[str, int]:
+    original_batch = import_batch
     import_batch = InitialStockImport.objects.select_for_update(of=("self",)).get(pk=import_batch.pk)
     errors = validate_initial_stock_import(import_batch)
     if errors:
         raise ValidationError(errors)
 
-    destination = _destination_location(import_batch)
+    destination = _destination_location(import_batch, create_if_missing=True)
+    if destination is None or not destination.is_active:
+        raise ValidationError("Estoque central de destino nao encontrado ou inativo.")
     created_count = 0
     updated_count = 0
     movement_count = 0
@@ -159,6 +186,20 @@ def confirm_initial_stock_import(import_batch: InitialStockImport, user=None) ->
             "updated_at",
         ]
     )
+    _sync_initial_fields(
+        original_batch,
+        import_batch,
+        (
+            "status",
+            "confirmed_at",
+            "total_materials_created",
+            "total_materials_updated",
+            "total_movements_created",
+            "destination_location",
+            "destination_location_id",
+            "updated_at",
+        ),
+    )
     return {
         "materials_created": created_count,
         "materials_updated": updated_count,
@@ -168,11 +209,13 @@ def confirm_initial_stock_import(import_batch: InitialStockImport, user=None) ->
 
 @transaction.atomic
 def cancel_initial_stock_import(import_batch: InitialStockImport) -> InitialStockImport:
+    original_batch = import_batch
     import_batch = InitialStockImport.objects.select_for_update(of=("self",)).get(pk=import_batch.pk)
     if import_batch.status == InitialStockImportStatus.CONFIRMED:
         raise ValidationError("Importacao confirmada nao pode ser cancelada.")
     import_batch.status = InitialStockImportStatus.CANCELLED
     import_batch.save(update_fields=["status", "updated_at"])
+    _sync_initial_fields(original_batch, import_batch, ("status", "updated_at"))
     return import_batch
 
 
@@ -186,32 +229,11 @@ def _read_rows(import_batch: InitialStockImport) -> list[tuple[int, dict[str, st
 
 
 def _read_csv_rows(import_batch: InitialStockImport) -> list[tuple[int, dict[str, str]]]:
-    import_batch.original_file.open("rb")
-    try:
-        raw = import_batch.original_file.read()
-    finally:
-        import_batch.original_file.close()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    return _normalize_dict_rows(list(csv.DictReader(io.StringIO(text))), first_data_row=2)
+    return _normalize_dict_rows(read_csv_dict_rows(import_batch.original_file), first_data_row=2)
 
 
 def _read_xlsx_rows(import_batch: InitialStockImport) -> list[tuple[int, dict[str, str]]]:
-    import_batch.original_file.open("rb")
-    try:
-        workbook = load_workbook(import_batch.original_file, read_only=True, data_only=True)
-        rows = list(workbook.active.iter_rows(values_only=True))
-    finally:
-        import_batch.original_file.close()
-    if not rows:
-        return []
-    headers = [str(value or "") for value in rows[0]]
-    dict_rows = []
-    for row in rows[1:]:
-        dict_rows.append({headers[index]: row[index] if index < len(row) else "" for index in range(len(headers))})
-    return _normalize_dict_rows(dict_rows, first_data_row=2)
+    return _normalize_dict_rows(read_xlsx_dict_rows(import_batch.original_file), first_data_row=2)
 
 
 def _normalize_dict_rows(rows: list[dict], *, first_data_row: int) -> list[tuple[int, dict[str, str]]]:
@@ -295,20 +317,17 @@ def _material_for_item(item: InitialStockImportItem) -> tuple[Material, str]:
 
 
 def _find_material(item: InitialStockImportItem) -> Material | None:
+    destination = _destination_location(item.import_batch, create_if_missing=False)
+    target_project_id = destination.project_id if destination else None
+    scoped = Material.objects.filter(project_id=target_project_id)
     if item.original_code:
-        material = Material.objects.filter(code__iexact=item.original_code).first()
+        material = scoped.filter(code__iexact=item.original_code).first()
         if material:
             return material
     normalized_description = normalize_text(item.original_description)
     if normalized_description:
-        for material in Material.objects.filter(is_active=True).select_related("unit"):
+        for material in scoped.filter(is_active=True).select_related("unit"):
             if normalize_text(material.name) == normalized_description:
-                return material
-            if (
-                normalize_text(material.name) == normalized_description
-                and normalize_text(material.brand) == normalize_text(item.original_brand)
-                and normalize_text(material.unit.code) == normalize_text(item.original_unit)
-            ):
                 return material
     return None
 
@@ -357,14 +376,8 @@ def _unit_for_item(item: InitialStockImportItem) -> Unit:
 def _parse_quantity(value: str) -> tuple[Decimal, str]:
     if value is None or str(value).strip() == "":
         return Decimal("0.000"), ""
-    text = str(value).strip()
-    if "," in text and "." in text:
-        text = text.replace(".", "").replace(",", ".")
-    elif "," in text:
-        text = text.replace(",", ".")
-    try:
-        quantity = Decimal(text).quantize(Decimal("0.001"))
-    except (InvalidOperation, ValueError):
+    quantity = parse_spreadsheet_decimal(value, places=Decimal("0.001"))
+    if quantity is None:
         return Decimal("0.000"), "Quantidade invalida."
     if quantity < 0:
         return Decimal("0.000"), "Quantidade negativa nao pode gerar entrada inicial."
@@ -382,12 +395,16 @@ def _planned_action(item: InitialStockImportItem) -> str:
     return f"{material_action} sem entrada"
 
 
-def _destination_location(import_batch: InitialStockImport) -> StockLocation | None:
+def _destination_location(import_batch: InitialStockImport, *, create_if_missing: bool = False) -> StockLocation | None:
     if import_batch.destination_location_id:
         return import_batch.destination_location
     location = StockLocation.objects.filter(location_type=StockLocationType.CENTRAL, is_active=True).order_by("id").first()
     if location:
         return location
+    if not create_if_missing:
+        return None
+    if StockLocation.objects.filter(code="CENTRAL").exists():
+        return None
     return StockLocation.objects.create(
         code="CENTRAL",
         name="Estoque Central da Empresa",
@@ -396,8 +413,12 @@ def _destination_location(import_batch: InitialStockImport) -> StockLocation | N
 
 
 def _fallback_code(item: InitialStockImportItem) -> str:
-    base = normalize_column(item.original_description)[:30] or f"linha_{item.row_number}"
-    code = base.upper()
-    if not Material.objects.filter(code=code).exists():
-        return code
-    return f"{code}_{item.row_number}"
+    base = (normalize_column(item.original_description)[:30] or f"linha_{item.row_number}").upper()
+    if not Material.objects.filter(code=base).exists():
+        return base
+    suffix = item.row_number
+    while True:
+        candidate = f"{base[:max(1, 38 - len(str(suffix)))]}_{suffix}"
+        if not Material.objects.filter(code=candidate).exists():
+            return candidate
+        suffix += 1
