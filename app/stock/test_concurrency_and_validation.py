@@ -356,3 +356,28 @@ class StockConcurrencyAndValidationTests(TestCase):
                 with self.subTest(url=url, params=params):
                     response = self.client.get(url, params)
                     self.assertEqual(response.status_code, 200)
+
+    def test_stock_import_admin_inlines_render_compact_table_with_autocomplete(self):
+        mat = Material.objects.create(code="MAT-ADM", name="Cabo Admin", unit=self.unit_m, project=None)
+        register_stock_movement(
+            material=mat, location=self.central, movement_type=StockMovementType.IN, quantity=Decimal("50"),
+        )
+        transfer = StockTransferImport.objects.create(
+            origin_location=self.central,
+            destination_location=self.loc_a,
+            original_file=SimpleUploadedFile(
+                "transf_adm.csv",
+                b"Codigo;Material;Unidade;Quantidade\nMAT-ADM;Cabo Admin;m;10\n",
+                content_type="text/csv",
+            ),
+            created_by=self.user,
+        )
+        parse_stock_transfer_file(transfer)
+
+        response = self.client.get(reverse("admin:stock_stocktransferimport_change", args=[transfer.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "admin_stock_import_inline.css")
+        self.assertContains(response, "stock-import-inline")
+        self.assertContains(response, "admin-autocomplete")
+        self.assertContains(response, "Item da planilha")
+        self.assertContains(response, "Saldo origem")
