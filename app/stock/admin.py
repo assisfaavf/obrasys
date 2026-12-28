@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import JsonResponse
-from django.shortcuts import redirect
+from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 
@@ -90,8 +90,29 @@ class StockBalanceAdmin(admin.ModelAdmin):
     list_filter = ("location__location_type", "location__project")
     search_fields = ("material__code", "material__name", "location__code", "location__name")
     ordering = ("location", "material")
-    readonly_fields = ("updated_at",)
+    readonly_fields = ("material", "location", "quantity", "updated_at")
     actions = ("quick_transfer_selected_balance",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if obj and request.method == "POST":
+            return False
+        return super().has_change_permission(request, obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        if not request.user.has_perm("stock.add_stockmovement"):
+            actions.pop("quick_transfer_selected_balance", None)
+        return actions
+
+    def save_model(self, request, obj, form, change):
+        raise PermissionDenied("Saldos de estoque sao atualizados exclusivamente por movimentacoes.")
 
     def get_urls(self):
         custom_urls = [
@@ -105,6 +126,8 @@ class StockBalanceAdmin(admin.ModelAdmin):
 
     @admin.action(description="Transferir saldo selecionado")
     def quick_transfer_selected_balance(self, request, queryset):
+        if not request.user.has_perm("stock.add_stockmovement"):
+            raise PermissionDenied("Sem permissao para transferir saldo de estoque.")
         if queryset.count() != 1:
             self.message_user(request, "Selecione exatamente um saldo para transferir.", messages.ERROR)
             return None
@@ -112,7 +135,12 @@ class StockBalanceAdmin(admin.ModelAdmin):
         return redirect("admin:stock_stockbalance_quick_transfer", balance_id=balance.pk)
 
     def quick_transfer_view(self, request, balance_id):
-        balance = StockBalance.objects.select_related("material__unit", "location").get(pk=balance_id)
+        if not request.user.has_perm("stock.add_stockmovement"):
+            raise PermissionDenied("Sem permissao para transferir saldo de estoque.")
+        balance = get_object_or_404(
+            StockBalance.objects.select_related("material__unit", "location"),
+            pk=balance_id,
+        )
         if request.method == "POST":
             form = QuickStockTransferForm(request.POST, stock_balance=balance)
             if form.is_valid():
@@ -146,7 +174,27 @@ class StockBalanceAdmin(admin.ModelAdmin):
         return TemplateResponse(request, "admin/stock/stockbalance/quick_transfer.html", context)
 
 
-class InitialStockImportItemInline(admin.TabularInline):
+class _ConfirmedReadOnlyInlineMixin:
+    def _is_parent_confirmed(self, obj):
+        return bool(obj and getattr(obj, "status", None) == "CONFIRMED")
+
+    def has_add_permission(self, request, obj=None):
+        if self._is_parent_confirmed(obj):
+            return False
+        return super().has_add_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        if self._is_parent_confirmed(obj):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if self._is_parent_confirmed(obj):
+            return False
+        return super().has_delete_permission(request, obj)
+
+
+class InitialStockImportItemInline(_ConfirmedReadOnlyInlineMixin, admin.TabularInline):
     model = InitialStockImportItem
     extra = 0
     fields = (
@@ -182,7 +230,7 @@ class InitialStockImportItemInline(admin.TabularInline):
     )
 
 
-class StockImportItemInline(admin.TabularInline):
+class StockImportItemInline(_ConfirmedReadOnlyInlineMixin, admin.TabularInline):
     model = StockImportItem
     extra = 0
     fields = (
@@ -222,7 +270,7 @@ class StockImportItemInline(admin.TabularInline):
     )
 
 
-class StockTransferImportItemInline(admin.TabularInline):
+class StockTransferImportItemInline(_ConfirmedReadOnlyInlineMixin, admin.TabularInline):
     model = StockTransferImportItem
     extra = 0
     fields = (
@@ -289,6 +337,12 @@ class InitialStockImportAdmin(admin.ModelAdmin):
     )
     inlines = [InitialStockImportItemInline]
     actions = ("parse_selected_imports", "confirm_selected_imports", "cancel_selected_imports")
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj and obj.status == "CONFIRMED":
+            fields.extend(["original_file", "destination_location", "note"])
+        return tuple(dict.fromkeys(fields))
 
     def save_model(self, request, obj, form, change):
         if not change and request.user.is_authenticated:
@@ -369,6 +423,12 @@ class StockImportAdmin(admin.ModelAdmin):
     )
     inlines = [StockImportItemInline]
     actions = ("parse_selected_imports", "confirm_selected_imports", "cancel_selected_imports")
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj and obj.status == "CONFIRMED":
+            fields.extend(["original_file", "supplier", "destination_location", "project", "received_at", "note"])
+        return tuple(dict.fromkeys(fields))
 
     def save_model(self, request, obj, form, change):
         if not change and request.user.is_authenticated:
@@ -572,6 +632,14 @@ class StockMovementAdmin(admin.ModelAdmin):
             return False
         return super().has_change_permission(request, obj)
 
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
     def save_model(self, request, obj, form, change):
         if change:
             raise PermissionDenied("Movimentacoes de estoque nao podem ser alteradas depois de criadas.")
@@ -592,16 +660,28 @@ class StockMovementAdmin(admin.ModelAdmin):
         obj.occurred_at = movement.occurred_at
 
     def available_balance_view(self, request):
-        material_id = request.GET.get("material")
-        location_id = request.GET.get("location")
+        if not (
+            request.user.has_perm("stock.view_stockbalance")
+            or request.user.has_perm("stock.add_stockmovement")
+        ):
+            raise PermissionDenied("Sem permissao para consultar saldo disponivel.")
+
+        try:
+            material_id = int(request.GET.get("material") or 0)
+            location_id = int(request.GET.get("location") or 0)
+        except (TypeError, ValueError):
+            material_id = 0
+            location_id = 0
         movement_type = request.GET.get("movement_type") or ""
         quantity_value = request.GET.get("quantity") or "0"
 
-        quantity = (
-            StockBalance.objects.filter(material_id=material_id, location_id=location_id)
-            .values_list("quantity", flat=True)
-            .first()
-        ) or 0
+        quantity = 0
+        if material_id > 0 and location_id > 0:
+            quantity = (
+                StockBalance.objects.filter(material_id=material_id, location_id=location_id)
+                .values_list("quantity", flat=True)
+                .first()
+            ) or 0
 
         balance_after = quantity
         if movement_type and quantity_value:

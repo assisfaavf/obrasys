@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.template.loader import render_to_string
@@ -118,7 +119,23 @@ class BudgetImportJobAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         return False
 
+    def _has_import_upload_permission(self, request) -> bool:
+        return (
+            request.user.has_perm("catalog.add_budgetimportjob")
+            and request.user.has_perm("catalog.add_budgetitem")
+            and request.user.has_perm("catalog.change_budgetitem")
+        )
+
+    def _has_import_apply_permission(self, request) -> bool:
+        return (
+            request.user.has_perm("catalog.change_budgetimportjob")
+            and request.user.has_perm("catalog.add_budgetitem")
+            and request.user.has_perm("catalog.change_budgetitem")
+        )
+
     def new_import_view(self, request):
+        if not self._has_import_upload_permission(request):
+            raise PermissionDenied("Sem permissao para importar orcamentos.")
         if request.method == "POST":
             form = BudgetImportUploadForm(request.POST, request.FILES)
             if form.is_valid():
@@ -160,6 +177,11 @@ class BudgetImportJobAdmin(admin.ModelAdmin):
         return render(request, "admin/catalog/budgetimportjob/new_import.html", context)
 
     def download_template_view(self, request):
+        if not (
+            request.user.has_perm("catalog.view_budgetimportjob")
+            or self._has_import_upload_permission(request)
+        ):
+            raise PermissionDenied("Sem permissao para baixar o modelo de importacao.")
         try:
             template_path = get_template_path(IMPORT_TEMPLATE_NAME)
         except FileNotFoundError:
@@ -177,6 +199,8 @@ class BudgetImportJobAdmin(admin.ModelAdmin):
         return response
 
     def apply_import_view(self, request, job_id: int):
+        if not self._has_import_apply_permission(request):
+            raise PermissionDenied("Sem permissao para aplicar importacao de orcamento.")
         job = get_object_or_404(BudgetImportJob, pk=job_id)
         if request.method != "POST":
             messages.error(request, "Acao invalida para aplicar import.")
@@ -203,6 +227,7 @@ class BudgetImportJobAdmin(admin.ModelAdmin):
         job = self.get_object(request, object_id)
         can_apply = bool(
             job
+            and self._has_import_apply_permission(request)
             and job.status == BudgetImportJobStatus.PREVIEW
             and not (job.preview_json or {}).get("has_fatal_errors")
         )

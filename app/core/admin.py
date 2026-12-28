@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import path, reverse
@@ -78,6 +79,8 @@ class ProjectStageAdmin(admin.ModelAdmin):
         return custom_urls + super().get_urls()
 
     def import_csv_view(self, request):
+        if not (self.has_add_permission(request) and self.has_change_permission(request)):
+            raise PermissionDenied("Sem permissao para importar etapas por CSV.")
         summary = None
         if request.method == "POST":
             form = ProjectStageCsvImportForm(request.POST, request.FILES)

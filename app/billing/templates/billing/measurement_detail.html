@@ -31,12 +31,18 @@
     <a href="{% url 'billing:project_detail' period.project.id %}">Voltar para obra</a>
     <a href="{% url 'stock:project_stock' period.project_id %}">Estoque da obra</a>
     {% if boletim_template_available %}
-      <a href="{% url 'billing:measurement_export_xlsx' period.id %}">Gerar Boletim Excel</a>
+      <form method="post" action="{% url 'billing:measurement_export_xlsx' period.id %}">
+        {% csrf_token %}
+        <button type="submit">Gerar Boletim Excel</button>
+      </form>
     {% else %}
       <span class="errors">{{ boletim_template_error }}</span>
     {% endif %}
     {% if sienge_template_available %}
-      <a href="{% url 'billing:measurement_export_sienge_snapshot' period.id %}">Gerar Snapshot Sienge</a>
+      <form method="post" action="{% url 'billing:measurement_export_sienge_snapshot' period.id %}">
+        {% csrf_token %}
+        <button type="submit">Gerar Snapshot Sienge</button>
+      </form>
     {% else %}
       <span class="errors">{{ sienge_template_error }}</span>
     {% endif %}
@@ -465,16 +471,19 @@
             if (!materials.length) {
               additionalBlockEl.style.display = "none";
               additionalSummaryEl.style.display = "none";
-              additionalListEl.innerHTML = "";
+              additionalListEl.replaceChildren();
               useAdditionalEl.checked = false;
               return;
             }
 
             additionalBlockEl.style.display = "block";
             additionalSummaryEl.style.display = "block";
-            additionalListEl.innerHTML = materials.map(function (material) {
-              return "<li>" + material.label + " (" + formatDecimalBr(material.quantity_per_unit, 4) + " por un)</li>";
-            }).join("");
+            additionalListEl.replaceChildren();
+            materials.forEach(function (material) {
+              const itemNode = document.createElement("li");
+              itemNode.textContent = material.label + " (" + formatDecimalBr(material.quantity_per_unit, 4) + " por un)";
+              additionalListEl.appendChild(itemNode);
+            });
 
             if (!useAdditionalDirty && !useAdditionalEl.checked) {
               useAdditionalEl.checked = true;

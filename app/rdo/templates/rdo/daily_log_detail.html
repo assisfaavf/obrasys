@@ -9,7 +9,10 @@
     <a href="{% url 'rdo:project_rdo_list' project.id %}">Voltar para RDO</a>
     <a href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
     {% if rdo_template_available %}
-      <a href="{% url 'rdo:rdo_export_xlsx' daily_log.id %}">Exportar RDO Excel</a>
+      <form method="post" action="{% url 'rdo:rdo_export_xlsx' daily_log.id %}">
+        {% csrf_token %}
+        <button type="submit">Exportar RDO Excel</button>
+      </form>
     {% else %}
       <span class="errors">{{ rdo_template_error }}</span>
     {% endif %}
