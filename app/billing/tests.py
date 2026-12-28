@@ -104,9 +104,10 @@ class MeasurementCalcTests(TestCase):
 
     def test_update_financial_status(self):
         period = self._create_period(1, date(2026, 1, 1))
+        period.workflow_status = WorkflowStatus.FINALIZED
         period.total_total_snapshot = Decimal("100")
         period.total_indexed_snapshot = Decimal("120")
-        period.save(update_fields=["total_total_snapshot", "total_indexed_snapshot"])
+        period.save(update_fields=["workflow_status", "total_total_snapshot", "total_indexed_snapshot"])
 
         self.assertEqual(update_financial_status(period.id), FinancialStatus.OPEN)
 

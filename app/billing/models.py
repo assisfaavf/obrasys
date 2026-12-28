@@ -111,6 +111,9 @@ class MeasurementPeriod(models.Model):
 
     def clean(self):
         super().clean()
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError({"end_date": "Data final deve ser maior ou igual a data inicial."})
+
         if not self.pk:
             return
 
@@ -248,12 +251,14 @@ class MeasurementLine(models.Model):
 
         if self.line_kind == MeasurementLineKind.CONTRACTED and not self.item_id:
             raise ValidationError("Linhas CONTRACTED exigem item.")
+        if self.item_id and self.item.project_id != self.period.project_id:
+            raise ValidationError("O item selecionado deve pertencer a mesma obra da medicao.")
+        if self.location_id and self.location.project_id != self.period.project_id:
+            raise ValidationError("A localizacao selecionada deve pertencer a mesma obra da medicao.")
         if self.item_id and self.item.is_supply:
-            if self.item.project_id != self.period.project_id:
-                raise ValidationError("Selecione um insumo da EAP desta obra.")
             if not self.item.discipline_id:
                 raise ValidationError("Informe a disciplina do insumo no item da EAP.")
-            if not self.location_id or self.location.project_id != self.period.project_id:
+            if not self.location_id:
                 raise ValidationError("Selecione uma localização da obra para o insumo.")
             if self.application_reference or self.is_generated_additional or self.use_additional_materials:
                 raise ValidationError("Lance o insumo diretamente por disciplina e localização.")
@@ -274,6 +279,10 @@ class MeasurementLine(models.Model):
                 raise ValidationError("Linhas EXTRA exigem descricao.")
             if not self.extra_unit_id:
                 raise ValidationError("Linhas EXTRA exigem unidade.")
+            if self.extra_pu_material is not None and self.extra_pu_material < 0:
+                raise ValidationError("extra_pu_material deve ser >= 0.")
+            if self.extra_pu_labor is not None and self.extra_pu_labor < 0:
+                raise ValidationError("extra_pu_labor deve ser >= 0.")
 
         if self.is_generated_additional:
             if self.line_kind != MeasurementLineKind.CONTRACTED:
@@ -313,14 +322,11 @@ class MeasurementLine(models.Model):
 
     def delete(self, *args, **kwargs):
         with transaction.atomic():
-            period_status = (
-                MeasurementPeriod.objects.filter(pk=self.period_id)
-                .values_list("workflow_status", flat=True)
-                .first()
-            )
-            if period_status != WorkflowStatus.DRAFT:
+            period = MeasurementPeriod.objects.select_for_update().get(pk=self.period_id)
+            if period.workflow_status != WorkflowStatus.DRAFT:
                 raise ValidationError("Linhas so podem ser removidas em periodos DRAFT.")
-            period = self.period
+            if self.histories.filter(stock_allocations__isnull=False).exists():
+                raise ValidationError("Desvincule as saídas de estoque antes de excluir esta linha.")
             should_rebuild_generated = (
                 self.line_kind == MeasurementLineKind.CONTRACTED and not self.is_generated_additional
             )
@@ -561,15 +567,40 @@ class MeasurementSettlement(models.Model):
     def __str__(self) -> str:
         return f"{self.period} - {self.amount}"
 
-    def save(self, *args, **kwargs):
-        super().save(*args, **kwargs)
-        from billing.services.measurement_calc import update_financial_status
+    def clean(self):
+        super().clean()
+        if self.amount is None or self.amount <= 0:
+            raise ValidationError({"amount": "O valor do pagamento/abatimento deve ser maior que zero."})
 
-        update_financial_status(self.period_id)
+        if not self.period_id:
+            return
+
+        period_status = (
+            MeasurementPeriod.objects.filter(pk=self.period_id)
+            .values_list("workflow_status", flat=True)
+            .first()
+        )
+        if period_status in {WorkflowStatus.DRAFT, WorkflowStatus.CANCELLED}:
+            raise ValidationError(
+                "Pagamentos/abatimentos so podem ser registrados apos a finalizacao da medicao (e fora de CANCELLED)."
+            )
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            if self.period_id:
+                MeasurementPeriod.objects.select_for_update().get(pk=self.period_id)
+            self.full_clean()
+            super().save(*args, **kwargs)
+            from billing.services.measurement_calc import update_financial_status
+
+            update_financial_status(self.period_id)
 
     def delete(self, *args, **kwargs):
         period_id = self.period_id
-        super().delete(*args, **kwargs)
-        from billing.services.measurement_calc import update_financial_status
+        with transaction.atomic():
+            if period_id:
+                MeasurementPeriod.objects.select_for_update().get(pk=period_id)
+            super().delete(*args, **kwargs)
+            from billing.services.measurement_calc import update_financial_status
 
-        update_financial_status(period_id)
+            update_financial_status(period_id)

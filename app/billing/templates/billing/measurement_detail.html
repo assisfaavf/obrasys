@@ -589,11 +589,15 @@
     </table>
 
     <h3>Novo pagamento/abatimento</h3>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="add_settlement">
-      {{ settlement_form.as_p }}
-      <button type="submit">Registrar</button>
-    </form>
+    {% if period.workflow_status == "DRAFT" or period.workflow_status == "CANCELLED" %}
+      <p class="muted">Pagamentos/abatimentos podem ser registrados apenas apos a finalizacao da medicao (e fora de CANCELLED).</p>
+    {% else %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_settlement">
+        {{ settlement_form.as_p }}
+        <button type="submit">Registrar</button>
+      </form>
+    {% endif %}
   </div>
 {% endblock %}

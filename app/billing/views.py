@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import logging
 
 from django.contrib import messages
@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count
 from django.db.models import Max
-from django.http import FileResponse
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -39,6 +39,7 @@ from billing.models import (
 )
 from billing.services.measurement_lines import (
     add_or_merge_contracted_line,
+    rebuild_generated_additional_lines,
     update_contracted_line,
     update_history_entry,
 )
@@ -48,6 +49,8 @@ from billing.services.measurement_calc import (
     compute_period_totals,
     finalize_period,
     get_item_cumulative,
+    refresh_period_excess,
+    update_financial_status,
 )
 from billing.services.workflow import transition_measurement_status
 from core.forms import ProjectLocationTemplateForm
@@ -257,6 +260,14 @@ def predefined_environment_edit_view(request, environment_id: int):
     )
 
 
+def _parse_positive_int(raw_value) -> int | None:
+    try:
+        parsed = int(str(raw_value).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
 @staff_member_required
 def predefined_environment_detail_view(request, environment_id: int):
     environment = get_object_or_404(
@@ -279,24 +290,32 @@ def predefined_environment_detail_view(request, environment_id: int):
                 messages.success(request, "Disciplina adicionada ao ambiente.")
                 return redirect("billing:predefined_environment_detail", environment_id=environment.id)
         elif action == "add_material":
+            discipline_id = _parse_positive_int(request.POST.get("environment_discipline_id"))
+            if discipline_id is None:
+                raise Http404("Disciplina do ambiente nao encontrada.")
             discipline = get_object_or_404(
                 PredefinedEnvironmentDiscipline.objects.select_related("environment"),
-                pk=request.POST.get("environment_discipline_id"),
+                pk=discipline_id,
                 environment=environment,
             )
             material_form = PredefinedEnvironmentMaterialForm(request.POST, environment_discipline=discipline)
             material_forms[discipline.id] = material_form
             if material_form.is_valid():
-                material = material_form.save(commit=False)
-                last_order = discipline.materials.aggregate(max_order=Max("order_index"))["max_order"] or 0
-                material.order_index = last_order + 1
-                material.save()
+                with transaction.atomic():
+                    locked_discipline = PredefinedEnvironmentDiscipline.objects.select_for_update().get(pk=discipline.pk)
+                    material = material_form.save(commit=False)
+                    last_order = locked_discipline.materials.aggregate(max_order=Max("order_index"))["max_order"] or 0
+                    material.order_index = last_order + 1
+                    material.save()
                 messages.success(request, "Material padrao adicionado.")
                 return redirect("billing:predefined_environment_detail", environment_id=environment.id)
         elif action == "toggle_discipline":
+            discipline_id = _parse_positive_int(request.POST.get("environment_discipline_id"))
+            if discipline_id is None:
+                raise Http404("Disciplina do ambiente nao encontrada.")
             discipline = get_object_or_404(
                 PredefinedEnvironmentDiscipline,
-                pk=request.POST.get("environment_discipline_id"),
+                pk=discipline_id,
                 environment=environment,
             )
             discipline.is_active = not discipline.is_active
@@ -304,21 +323,35 @@ def predefined_environment_detail_view(request, environment_id: int):
             messages.success(request, "Status da disciplina atualizado.")
             return redirect("billing:predefined_environment_detail", environment_id=environment.id)
         elif action == "update_discipline_materials":
+            discipline_id = _parse_positive_int(request.POST.get("environment_discipline_id"))
+            if discipline_id is None:
+                raise Http404("Disciplina do ambiente nao encontrada.")
             discipline = get_object_or_404(
                 PredefinedEnvironmentDiscipline,
-                pk=request.POST.get("environment_discipline_id"),
+                pk=discipline_id,
                 environment=environment,
             )
             materials = list(PredefinedEnvironmentMaterial.objects.filter(environment_discipline=discipline))
             try:
                 with transaction.atomic():
                     for material in materials:
-                        material.default_quantity = request.POST.get(f"default_quantity_{material.id}", "")
-                        material.order_index = request.POST.get(f"order_index_{material.id}") or 0
-                        material.is_active = True
+                        raw_qty = (request.POST.get(f"default_quantity_{material.id}") or "").strip().replace(",", ".")
+                        raw_order = (request.POST.get(f"order_index_{material.id}") or "0").strip()
+                        try:
+                            parsed_qty = Decimal(raw_qty)
+                        except (InvalidOperation, ValueError):
+                            raise ValidationError("Informe uma quantidade padrao valida maior que zero.")
+                        try:
+                            parsed_order = int(raw_order)
+                        except ValueError:
+                            raise ValidationError("Informe uma ordem numerica valida.")
+                        if parsed_order < 0:
+                            raise ValidationError("A ordem deve ser um numero inteiro >= 0.")
+                        material.default_quantity = parsed_qty
+                        material.order_index = parsed_order
                         material.full_clean()
                     for material in materials:
-                        material.save(update_fields=["default_quantity", "order_index", "is_active", "updated_at"])
+                        material.save(update_fields=["default_quantity", "order_index", "updated_at"])
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)
@@ -326,7 +359,9 @@ def predefined_environment_detail_view(request, environment_id: int):
                 messages.success(request, "Materiais padrao da disciplina atualizados.")
                 return redirect("billing:predefined_environment_detail", environment_id=environment.id)
         elif action and action.startswith("delete_material:"):
-            material_id = action.removeprefix("delete_material:")
+            material_id = _parse_positive_int(action.removeprefix("delete_material:"))
+            if material_id is None:
+                raise Http404("Material padrao nao encontrado.")
             material = get_object_or_404(
                 PredefinedEnvironmentMaterial.objects.select_related("environment_discipline"),
                 pk=material_id,
@@ -410,16 +445,18 @@ def measurement_new_view(request, project_id: int):
     if request.method == "POST":
         form = MeasurementPeriodForm(request.POST)
         if form.is_valid():
-            next_number = (
-                MeasurementPeriod.objects.filter(project=project).aggregate(max_number=Max("number"))[
-                    "max_number"
-                ]
-                or 0
-            ) + 1
-            period = form.save(commit=False)
-            period.project = project
-            period.number = next_number
-            period.save()
+            with transaction.atomic():
+                locked_project = Project.objects.select_for_update().get(pk=project.pk)
+                next_number = (
+                    MeasurementPeriod.objects.filter(project=locked_project).aggregate(max_number=Max("number"))[
+                        "max_number"
+                    ]
+                    or 0
+                ) + 1
+                period = form.save(commit=False)
+                period.project = locked_project
+                period.number = next_number
+                period.save()
             messages.success(request, f"Mediacao {period.number} criada.")
             return redirect("billing:measurement_detail", measurement_id=period.id)
     else:
@@ -569,11 +606,20 @@ def measurement_detail_view(request, measurement_id: int):
             if settlement_form.is_valid():
                 settlement = settlement_form.save(commit=False)
                 settlement.period = period
-                settlement.save()
-                messages.success(request, "Pagamento/abatimento registrado.")
+                try:
+                    settlement.save()
+                except ValidationError as exc:
+                    for message in exc.messages:
+                        messages.error(request, message)
+                else:
+                    messages.success(request, "Pagamento/abatimento registrado.")
                 return redirect("billing:measurement_detail", measurement_id=period.id)
 
         elif action == "recalc":
+            if is_draft:
+                rebuild_generated_additional_lines(period=period, created_by=request.user)
+                refresh_period_excess(period.id)
+            update_financial_status(period.id)
             messages.success(request, "Recalculo concluido.")
             return redirect("billing:measurement_detail", measurement_id=period.id)
 
@@ -846,8 +892,12 @@ def measurement_environment_materials_add_view(request, measurement_id: int):
                     )
                 return redirect("billing:measurement_detail", measurement_id=period.id)
     else:
-        environment_id = request.GET.get("environment") or request.GET.get("env-environment")
-        discipline_id = request.GET.get("environment_discipline") or request.GET.get("env-environment_discipline")
+        environment_id = _parse_positive_int(
+            request.GET.get("environment") or request.GET.get("env-environment")
+        )
+        discipline_id = _parse_positive_int(
+            request.GET.get("environment_discipline") or request.GET.get("env-environment_discipline")
+        )
         if environment_id:
             selected_environment = (
                 PredefinedEnvironment.objects.filter(
@@ -979,6 +1029,13 @@ def measurement_line_delete_view(request, line_id: int):
         pk=line_id,
     )
     period = line.period
+
+    if line.is_generated_additional:
+        messages.error(
+            request,
+            "Materiais adicionais gerados sao recalculados pelas linhas de origem e nao podem ser excluidos diretamente.",
+        )
+        return redirect("billing:measurement_detail", measurement_id=period.id)
 
     if request.method == "POST":
         try:
