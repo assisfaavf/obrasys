@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.urls import reverse_lazy
 
 from catalog.models import BudgetItem, Discipline
 from core.models import ProjectLocation
@@ -226,6 +227,14 @@ class DailyWorkMaterialEntryForm(forms.ModelForm):
             self.fields["item"].queryset = BudgetItem.objects.none()
             self.fields["location"].queryset = ProjectLocation.objects.none()
         self.fields["item"].widget.attrs["data-material-item"] = "true"
+        if project:
+            self.fields["item"].widget.attrs.update(
+                {
+                    "data-async-search-url": reverse_lazy("api:search-budget-items"),
+                    "data-async-search-project": str(project.pk),
+                    "data-async-search-placeholder": "Buscar material por EAP ou descricao...",
+                }
+            )
         self.fields["unit_snapshot"].widget.attrs["data-material-unit"] = "true"
 
     def clean_quantity(self):

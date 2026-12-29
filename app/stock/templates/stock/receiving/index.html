@@ -94,10 +94,15 @@
       const select = row.querySelector("select");
       const materials = document.getElementById("receipt-materials");
       materials.append(row);
+      const addedRow = materials.lastElementChild;
+      if (window.ObrasysAsyncSearch && addedRow) {
+        window.ObrasysAsyncSearch.enhance(addedRow);
+      }
       materials.dispatchEvent(new Event("stock:materials-added", { bubbles: true }));
       totalMaterials.value = index + 1;
       addMaterial.disabled = index + 1 >= maxMaterials;
-      select.focus();
+      const focusTarget = addedRow ? (addedRow.querySelector(".obrasys-autocomplete-input") || select) : select;
+      focusTarget.focus();
     });
   </script>
   <script src="{% static 'stock/receiving_material_search.js' %}" defer></script>
