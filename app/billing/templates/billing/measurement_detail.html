@@ -14,25 +14,29 @@
 
   <div class="actions">
     <a href="{% url 'billing:project_detail' period.project.id %}">Voltar para obra</a>
-    <a href="{% url 'stock:project_stock' period.project_id %}">Estoque da obra</a>
-    {% if boletim_template_available %}
-      <form method="post" action="{% url 'billing:measurement_export_xlsx' period.id %}">
-        {% csrf_token %}
-        <button type="submit">Gerar Boletim Excel</button>
-      </form>
-    {% else %}
-      <span class="errors">{{ boletim_template_error }}</span>
+    {% if perms.stock.view_stockbalance %}
+      <a href="{% url 'stock:project_stock' period.project_id %}">Estoque da obra</a>
     {% endif %}
-    {% if sienge_template_available %}
-      <form method="post" action="{% url 'billing:measurement_export_sienge_snapshot' period.id %}">
-        {% csrf_token %}
-        <button type="submit">Gerar Snapshot Sienge</button>
-      </form>
-    {% else %}
-      <span class="errors">{{ sienge_template_error }}</span>
+    {% if perms.exports.add_measurementexport %}
+      {% if boletim_template_available %}
+        <form method="post" action="{% url 'billing:measurement_export_xlsx' period.id %}">
+          {% csrf_token %}
+          <button type="submit">Gerar Boletim Excel</button>
+        </form>
+      {% else %}
+        <span class="errors">{{ boletim_template_error }}</span>
+      {% endif %}
+      {% if sienge_template_available %}
+        <form method="post" action="{% url 'billing:measurement_export_sienge_snapshot' period.id %}">
+          {% csrf_token %}
+          <button type="submit">Gerar Snapshot Sienge</button>
+        </form>
+      {% else %}
+        <span class="errors">{{ sienge_template_error }}</span>
+      {% endif %}
     {% endif %}
   </div>
-  {% if stock_pending_count %}
+  {% if stock_pending_count and perms.stock.view_stockbalance %}
     <p>{{ stock_pending_count }} item(ns) com pendência de integração. <a href="{% url 'stock:project_stock' period.project_id %}">Ver pendências no estoque da obra</a>.</p>
   {% endif %}
 
@@ -64,6 +68,7 @@
       <p class="errors"><strong>Motivo do cancelamento:</strong> {{ period.cancellation_reason }}</p>
     {% endif %}
 
+    {% if perms.billing.change_measurementperiod %}
     <div class="actions">
       {% if period.workflow_status == "FINALIZED" %}
         <form method="post">
@@ -146,6 +151,7 @@
         </form>
       {% endif %}
     </div>
+    {% endif %}
 
     <h3>Historico do workflow</h3>
     <table>
@@ -176,7 +182,7 @@
 
   <div class="card">
     <h2>Dados da medicao</h2>
-    {% if is_draft %}
+    {% if is_draft and perms.billing.change_measurementperiod %}
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="action" value="update_period">
@@ -223,7 +229,7 @@
     {% endif %}
   </div>
 
-  {% if is_draft %}
+  {% if is_draft and perms.billing.change_measurementperiod %}
     <div class="actions">
       <form method="post">
         {% csrf_token %}
@@ -278,10 +284,13 @@
             <td>{{ row.percent|br_decimal:2 }}%</td>
             <td>{{ row.period_value|br_money }}</td>
             <td>
-              {% if is_draft %}
+              {% if is_draft and perms.billing.change_measurementline %}
                 <a href="{% url 'billing:line_edit' row.line.id %}">Editar</a>
+              {% endif %}
+              {% if is_draft and perms.billing.delete_measurementline %}
                 <a href="{% url 'billing:line_delete' row.line.id %}">Excluir</a>
-              {% else %}
+              {% endif %}
+              {% if not is_draft or not perms.billing.change_measurementline and not perms.billing.delete_measurementline %}
                 -
               {% endif %}
             </td>
@@ -300,7 +309,7 @@
         {% endfor %}
       </tbody>
     </table>
-    {% if supplies and is_draft %}
+    {% if supplies and is_draft and perms.billing.change_measurementperiod %}
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="action" value="add_supply">
@@ -310,13 +319,15 @@
     {% endif %}
     {% endfor %}
 
-    {% if is_draft %}
+    {% if is_draft and perms.billing.change_measurementperiod %}
       <h3>Adicionar linha contratada</h3>
       <p class="actions">
         <span>Adicionar material</span>
-        <a href="{% url 'billing:measurement_bulk_materials_add' period.id %}">Adicionar varios materiais</a>
-        {% if has_active_predefined_environments %}
-          <a href="{% url 'billing:measurement_environment_materials_add' period.id %}">Adicionar materiais por ambiente</a>
+        {% if perms.billing.add_measurementline %}
+          <a href="{% url 'billing:measurement_bulk_materials_add' period.id %}">Adicionar varios materiais</a>
+          {% if has_active_predefined_environments %}
+            <a href="{% url 'billing:measurement_environment_materials_add' period.id %}">Adicionar materiais por ambiente</a>
+          {% endif %}
         {% endif %}
       </p>
       <form method="post">
@@ -425,10 +436,13 @@
             <td>{{ line.extra_pu_labor|br_money }}</td>
             <td>{{ line.justification|default:"-" }}</td>
             <td>
-              {% if is_draft %}
+              {% if is_draft and perms.billing.change_measurementline %}
                 <a href="{% url 'billing:line_edit' line.id %}">Editar</a>
+              {% endif %}
+              {% if is_draft and perms.billing.delete_measurementline %}
                 <a href="{% url 'billing:line_delete' line.id %}">Excluir</a>
-              {% else %}
+              {% endif %}
+              {% if not is_draft or not perms.billing.change_measurementline and not perms.billing.delete_measurementline %}
                 -
               {% endif %}
             </td>
@@ -439,7 +453,7 @@
       </tbody>
     </table>
 
-    {% if is_draft %}
+    {% if is_draft and perms.billing.change_measurementperiod %}
       <h3>Adicionar linha extra</h3>
       <form method="post">
         {% csrf_token %}
@@ -477,16 +491,18 @@
       </tbody>
     </table>
 
-    <h3>Novo pagamento/abatimento</h3>
-    {% if period.workflow_status == "DRAFT" or period.workflow_status == "CANCELLED" %}
-      <p class="muted">Pagamentos/abatimentos podem ser registrados apenas apos a finalizacao da medicao (e fora de CANCELLED).</p>
-    {% else %}
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="add_settlement">
-        {{ settlement_form.as_p }}
-        <button type="submit">Registrar</button>
-      </form>
+    {% if perms.billing.add_measurementsettlement %}
+      <h3>Novo pagamento/abatimento</h3>
+      {% if period.workflow_status == "DRAFT" or period.workflow_status == "CANCELLED" %}
+        <p class="muted">Pagamentos/abatimentos podem ser registrados apenas apos a finalizacao da medicao (e fora de CANCELLED).</p>
+      {% else %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_settlement">
+          {{ settlement_form.as_p }}
+          <button type="submit">Registrar</button>
+        </form>
+      {% endif %}
     {% endif %}
   </div>
 {% endblock %}

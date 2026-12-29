@@ -301,14 +301,17 @@ class RbacAndProjectPermissionsTests(TestCase):
         anon_resp = self.client.get(protected_url)
         self.assertRedirects(anon_resp, f"{reverse('login')}?next={protected_url}")
 
-        # Tela de login renderiza formulário e botão Entrar
+        # Tela de login renderiza apenas logo/Obrasys (sem topnav, sem Entrar no header e sem botão Voltar)
         login_page = self.client.get(reverse("login"))
         self.assertEqual(login_page.status_code, 200)
         self.assertContains(login_page, "Acessar o Obrasys")
         self.assertContains(login_page, 'name="username"')
         self.assertContains(login_page, 'name="password"')
+        self.assertNotContains(login_page, 'class="topnav"')
+        self.assertNotContains(login_page, 'data-obrasys-back')
+        self.assertNotContains(login_page, f'href="{reverse("login")}')
 
-        # Login via POST redireciona para next e exibe nome, perfil e botão Sair no cabeçalho
+        # Login via POST redireciona para next e exibe nome, perfil, botão Sair e botão Voltar
         login_resp = self.client.post(
             reverse("login"),
             {
@@ -323,9 +326,62 @@ class RbacAndProjectPermissionsTests(TestCase):
         self.assertContains(login_resp, ROLE_ENGINEER)
         self.assertContains(login_resp, f'action="{reverse("logout")}"')
         self.assertContains(login_resp, ">Sair<")
+        self.assertContains(login_resp, 'data-obrasys-back')
 
         # Logout via POST encerra a sessão e redireciona para /login/
         logout_resp = self.client.post(reverse("logout"))
         self.assertRedirects(logout_resp, reverse("login"))
         after_logout = self.client.get(protected_url)
         self.assertRedirects(after_logout, f"{reverse('login')}?next={protected_url}")
+
+    def test_role_ui_hides_inaccessible_options_for_warehouse_and_finance(self):
+        # Almoxarife na tela da obra vê Estoque da obra, mas não vê Nova medição, RDO, Ambientes, Sienge nem tabela Medições
+        self.client.force_login(self.warehouse_user)
+        almox_proj = self.client.get(reverse("billing:project_detail", args=[self.project_a.id]))
+        self.assertEqual(almox_proj.status_code, 200)
+        self.assertContains(almox_proj, "Estoque da obra")
+        self.assertNotContains(almox_proj, reverse("billing:measurement_new", args=[self.project_a.id]))
+        self.assertNotContains(almox_proj, reverse("rdo:project_rdo_list", args=[self.project_a.id]))
+        self.assertNotContains(almox_proj, reverse("billing:predefined_environment_list", args=[self.project_a.id]))
+        self.assertNotContains(almox_proj, reverse("billing:project_export_sienge_master", args=[self.project_a.id]))
+        self.assertNotContains(almox_proj, 'id="medicoes"')
+
+        # Financeiro na tela da obra vê Medições e Sienge, mas não vê Estoque, RDO, Ambientes nem Nova medição
+        self.client.force_login(self.finance_user)
+        fin_home = self.client.get(reverse("billing:home"))
+        self.assertNotContains(fin_home, reverse("stock:reports_home"))
+        fin_proj = self.client.get(reverse("billing:project_detail", args=[self.project_a.id]))
+        self.assertEqual(fin_proj.status_code, 200)
+        self.assertContains(fin_proj, 'id="medicoes"')
+        self.assertNotContains(fin_proj, reverse("stock:project_stock", args=[self.project_a.id]))
+        self.assertNotContains(fin_proj, reverse("billing:measurement_new", args=[self.project_a.id]))
+        self.assertNotContains(fin_proj, reverse("rdo:project_rdo_list", args=[self.project_a.id]))
+        self.assertNotContains(fin_proj, 'value="save_location_template"')
+
+        # Financeiro na medição vê pagamento, mas não vê Finalizar/Adicionar linhas/Estoque
+        fin_meas = self.client.get(reverse("billing:measurement_detail", args=[self.period_a.id]))
+        self.assertEqual(fin_meas.status_code, 200)
+        self.assertContains(fin_meas, "Novo pagamento/abatimento")
+        self.assertNotContains(fin_meas, 'value="finalize"')
+        self.assertNotContains(fin_meas, 'value="add_contracted"')
+        self.assertNotContains(fin_meas, reverse("stock:project_stock", args=[self.project_a.id]))
+
+    def test_admin_project_membership_allows_linking_user_to_multiple_projects_at_once(self):
+        self.client.force_login(self.admin_user)
+        add_url = reverse("admin:core_projectmembership_add")
+        get_resp = self.client.get(add_url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, 'name="projects"')
+
+        post_resp = self.client.post(
+            add_url,
+            {
+                "user": str(self.engineer_user.id),
+                "projects": [str(self.project_a.id), str(self.project_b.id)],
+            },
+        )
+        self.assertEqual(post_resp.status_code, 302)
+        linked = set(
+            ProjectMembership.objects.filter(user=self.engineer_user).values_list("project_id", flat=True)
+        )
+        self.assertEqual(linked, {self.project_a.id, self.project_b.id})

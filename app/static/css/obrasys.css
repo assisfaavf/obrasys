@@ -43,6 +43,8 @@ a:hover { color: #0c3c2b; }
 }
 .logout-form { margin: 0; }
 .logout-button { padding: 0.35rem 0.7rem; font-size: 0.92rem; }
+.page-back-bar { margin: -0.75rem 0 1.15rem; display: flex; align-items: center; }
+.page-back-button { font-size: 0.92rem; padding: 0.32rem 0.72rem; }
 .auth-shell { max-width: 28rem; margin: 2.5rem auto; }
 .auth-card {
   background: var(--paper);

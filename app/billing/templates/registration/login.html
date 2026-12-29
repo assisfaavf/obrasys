@@ -2,6 +2,10 @@
 
 {% block title %}Entrar | Obrasys{% endblock %}
 
+{% block header_nav %}{% endblock %}
+{% block header_account %}{% endblock %}
+{% block back_nav %}{% endblock %}
+
 {% block content %}
   <section class="auth-shell" aria-labelledby="login-heading">
     <div class="auth-card">
@@ -12,7 +16,7 @@
         <div class="messages" role="alert">
           <ul>
             <li class="warning">
-              Voc&ecirc; est&aacute; conectado como <strong>{{ request.user.get_username }}</strong>, mas esta conta n&atilde;o possui acesso operacional. Entre com outra conta abaixo ou clique em <strong>Sair</strong>.
+              Voc&ecirc; est&aacute; conectado como <strong>{{ request.user.get_username }}</strong>, mas esta conta n&atilde;o possui acesso operacional. Entre com outra conta abaixo.
             </li>
           </ul>
         </div>
