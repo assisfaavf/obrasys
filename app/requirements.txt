@@ -6,3 +6,5 @@ Pillow
 python-docx
 djangorestframework
 defusedxml
+gunicorn>=22,<24
+whitenoise>=6.7,<7

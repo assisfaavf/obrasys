@@ -6,7 +6,11 @@ venv/
 .env
 .env.desktop
 /desktop/Obrasys.exe
-/backups/local/
+/desktop/installed/
+/backups/
+/.tmp/
+/outputs/
+*.dump
 
 # Django
 app/db.sqlite3
@@ -25,4 +29,3 @@ backup_migracao_referencia_aplicacao_*.csv
 # OS
 .DS_Store
 Thumbs.db
-
