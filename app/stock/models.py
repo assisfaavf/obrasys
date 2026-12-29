@@ -332,7 +332,7 @@ class StockLocation(models.Model):
         ordering = ["location_type", "code"]
         constraints = [
             models.CheckConstraint(
-                check=(
+                condition=(
                     Q(location_type=StockLocationType.CENTRAL, project__isnull=True)
                     | Q(location_type=StockLocationType.PROJECT, project__isnull=False)
                 ),
@@ -370,7 +370,7 @@ class StockBalance(models.Model):
         ordering = ["location_id", "material_id"]
         constraints = [
             models.UniqueConstraint(fields=["material", "location"], name="uniq_stock_balance_material_location"),
-            models.CheckConstraint(check=Q(quantity__gte=0), name="stock_balance_quantity_non_negative"),
+            models.CheckConstraint(condition=Q(quantity__gte=0), name="stock_balance_quantity_non_negative"),
         ]
 
     def __str__(self) -> str:
@@ -432,8 +432,8 @@ class StockMovement(models.Model):
             models.Index(fields=["movement_type", "occurred_at"], name="idx_stock_mov_type_date"),
         ]
         constraints = [
-            models.CheckConstraint(check=Q(quantity__gt=0), name="stock_movement_quantity_positive"),
-            models.CheckConstraint(check=Q(balance_after__gte=0), name="stock_movement_balance_non_negative"),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="stock_movement_quantity_positive"),
+            models.CheckConstraint(condition=Q(balance_after__gte=0), name="stock_movement_balance_non_negative"),
         ]
 
     def __str__(self) -> str:
@@ -1100,7 +1100,7 @@ class MaterialRequestItem(models.Model):
         ordering = ["request_id", "id"]
         constraints = [
             models.UniqueConstraint(fields=["request", "material"], name="uniq_material_request_item_material"),
-            models.CheckConstraint(check=Q(requested_quantity__gt=0), name="material_request_item_qty_positive"),
+            models.CheckConstraint(condition=Q(requested_quantity__gt=0), name="material_request_item_qty_positive"),
         ]
 
     @property
@@ -1116,10 +1116,6 @@ class MaterialRequestItem(models.Model):
             raise ValidationError("Material obrigatorio.")
         if self.requested_quantity is None or self.requested_quantity <= 0:
             raise ValidationError("Quantidade solicitada deve ser maior que zero.")
-        if self.material_id and self.requested_quantity is not None:
-            from stock.material_request import validate_material_request_item
-
-            validate_material_request_item(self)
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -1208,7 +1204,7 @@ class PurchaseRequestItem(models.Model):
     class Meta:
         ordering = ["purchase_request_id", "id"]
         constraints = [
-            models.CheckConstraint(check=Q(quantity__gt=0), name="purchase_request_item_qty_positive"),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="purchase_request_item_qty_positive"),
         ]
 
     def __str__(self) -> str:

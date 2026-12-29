@@ -176,10 +176,6 @@ def _set_project_metadata(workbook, project) -> None:
     sheet["D15"] = escape_excel_formula(client.email or "")
 
 
-def _stage_code_from_eap(eap_code: str) -> str:
-    return get_stage_prefix_from_eap(eap_code)
-
-
 def _new_stage_context(project) -> dict:
     stages = ProjectStage.objects.filter(project=project, is_active=True)
     return {
