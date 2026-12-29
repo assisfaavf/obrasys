@@ -144,7 +144,19 @@
             <td>{{ history.quantity_added|br_decimal:3 }}</td>
             <td>{{ history.application_reference|default:"-" }}</td>
             <td>{{ history.note|default:"-" }}</td>
-            <td>{{ history.source_item_snapshot|default:"-" }}</td>
+            <td>
+              {% if history.source_rdo_entry %}
+                {% if perms.rdo.view_dailyworklog %}
+                  <a href="{% url 'rdo:daily_log_detail' history.source_rdo_entry.daily_log_id %}">
+                    RDO {{ history.source_rdo_entry.daily_log.log_date|date:"d/m/Y" }}
+                  </a>
+                {% else %}
+                  RDO {{ history.source_rdo_entry.daily_log.log_date|date:"d/m/Y" }}
+                {% endif %}
+              {% else %}
+                {{ history.source_item_snapshot|default:"-" }}
+              {% endif %}
+            </td>
             <td>
               {% if history.created_by %}
                 {{ history.created_by.get_full_name|default:history.created_by.username }}

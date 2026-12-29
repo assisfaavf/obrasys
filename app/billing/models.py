@@ -359,6 +359,13 @@ class MeasurementLineHistory(models.Model):
         blank=True,
         related_name="source_history_entries",
     )
+    source_rdo_entry = models.ForeignKey(
+        "rdo.DailyWorkMaterialEntry",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="measurement_line_histories",
+    )
     source_item_snapshot = models.CharField(max_length=255, blank=True)
     is_generated_additional_entry = models.BooleanField(default=False)
     additional_materials_quantity = models.DecimalField(
@@ -377,6 +384,13 @@ class MeasurementLineHistory(models.Model):
 
     class Meta:
         ordering = ["-application_date", "-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["line", "source_rdo_entry"],
+                condition=models.Q(source_rdo_entry__isnull=False),
+                name="uniq_measure_history_line_rdo_entry",
+            ),
+        ]
         indexes = [
             models.Index(fields=["line", "application_date"], name="idx_measure_history_line_app"),
         ]
@@ -407,6 +421,12 @@ class MeasurementLineHistory(models.Model):
 
         if self.is_generated_additional_entry and self.additional_materials_quantity > 0:
             raise ValidationError("Entradas geradas nao podem manter additional_materials_quantity.")
+
+        if self.source_rdo_entry_id:
+            if self.is_generated_additional_entry:
+                raise ValidationError("Entradas geradas nao podem referenciar apontamento de RDO.")
+            if self.line_id and self.source_rdo_entry.daily_log.project_id != self.line.period.project_id:
+                raise ValidationError("O apontamento de RDO deve pertencer a mesma obra da medicao.")
 
         if self.pk:
             allocated = self.stock_allocations.aggregate(total=models.Sum("measured_quantity"))["total"]

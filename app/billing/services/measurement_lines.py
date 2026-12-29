@@ -37,6 +37,7 @@ def _create_history(
     application_reference: str = "",
     note: str = "",
     source_line: MeasurementLine | None = None,
+    source_rdo_entry=None,
     source_item_snapshot: str = "",
     is_generated_additional_entry: bool = False,
     additional_materials_quantity: Decimal | None = None,
@@ -53,6 +54,7 @@ def _create_history(
         application_reference=(application_reference or "").strip(),
         note=(note or "").strip(),
         source_line=source_line,
+        source_rdo_entry=source_rdo_entry,
         source_item_snapshot=(source_item_snapshot or "").strip(),
         is_generated_additional_entry=is_generated_additional_entry,
         additional_materials_quantity=(
@@ -445,6 +447,8 @@ def add_or_merge_contracted_line(
     created_by=None,
     on_history_created=None,
     defer_rebuild: bool = False,
+    source_rdo_entry=None,
+    source_item_snapshot: str = "",
 ) -> tuple[MeasurementLine, bool]:
     MeasurementPeriod.objects.select_for_update().get(pk=period.pk)
     if qty_period is None or qty_period <= 0:
@@ -486,6 +490,8 @@ def add_or_merge_contracted_line(
             application_date=application_date,
             application_reference=application_reference,
             note=note,
+            source_rdo_entry=source_rdo_entry,
+            source_item_snapshot=source_item_snapshot,
             additional_materials_quantity=qty_period if use_additional_materials else Decimal("0"),
             created_by=created_by,
         )
@@ -525,6 +531,8 @@ def add_or_merge_contracted_line(
         application_date=application_date,
         application_reference=application_reference,
         note=note,
+        source_rdo_entry=source_rdo_entry,
+        source_item_snapshot=source_item_snapshot,
         additional_materials_quantity=qty_period if use_additional_materials else Decimal("0"),
         created_by=created_by,
     )
