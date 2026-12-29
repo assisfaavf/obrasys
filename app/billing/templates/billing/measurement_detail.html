@@ -2,6 +2,7 @@
 {% load billing_format static stock_format %}
 
 {% block title %}Medicao {{ period.number }}{% endblock %}
+{% block back_url %}{% url 'billing:project_detail' period.project_id %}{% endblock %}
 
 {% block content %}
   <link rel="stylesheet" href="{% static 'billing/measurement_detail.css' %}">
@@ -273,13 +274,13 @@
             {% if supplies %}
               <td>{{ row.effective_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }}</td>
               <td>{{ row.previous|quantity_for_unit:row.line.item.unit.code }}</td>
-              <td>{{ row.accumulated|quantity_for_unit:row.line.item.unit.code }}</td>
-              <td>{{ row.balance|quantity_for_unit:row.line.item.unit.code }}</td>
+              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.accumulated|quantity_for_unit:row.line.item.unit.code }}</td>
+              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.balance|quantity_for_unit:row.line.item.unit.code }}</td>
             {% else %}
               <td>{{ row.effective_qty|br_decimal:2 }}</td>
               <td>{{ row.previous|br_decimal:2 }}</td>
-              <td>{{ row.accumulated|br_decimal:2 }}</td>
-              <td>{{ row.balance|br_decimal:2 }}</td>
+              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|br_decimal:2 }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.accumulated|br_decimal:2 }}</td>
+              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|br_decimal:2 }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.balance|br_decimal:2 }}</td>
             {% endif %}
             <td>{{ row.percent|br_decimal:2 }}%</td>
             <td>{{ row.period_value|br_money }}</td>
@@ -295,15 +296,6 @@
               {% endif %}
             </td>
           </tr>
-          {% if row.excess_qty > 0 %}
-            <tr>
-              <td colspan="{% if supplies %}11{% else %}10{% endif %}" class="errors">
-                Excedente detectado: {{ row.excess_qty|br_decimal:2 }} |
-                Total excedente: {{ row.excess_value|br_money }} |
-                Justificativa: {{ row.line.excess_justification|default:"-" }}
-              </td>
-            </tr>
-          {% endif %}
         {% empty %}
           <tr><td colspan="{% if supplies %}11{% else %}10{% endif %}">{% if supplies %}Nenhum insumo medido.{% else %}Sem linhas contratadas.{% endif %}</td></tr>
         {% endfor %}

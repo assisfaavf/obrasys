@@ -2,6 +2,7 @@
 {% load static stock_format %}
 
 {% block title %}Recebimento #{{ receipt.pk }} | Obrasys{% endblock %}
+{% block back_url %}{{ receipts_url }}{% endblock %}
 
 {% block content %}
   <h1>{% if receipt.confirmed_at %}Recebimento confirmado{% else %}Conferir recebimento{% endif %}</h1>

@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 
 {% block title %}Livro de Ordem - {{ project.name }}{% endblock %}
+{% block back_url %}{% url 'rdo:project_rdo_list' project.id %}{% endblock %}
 
 {% block content %}
   <h1>Livro de Ordem - {{ project.name }}</h1>

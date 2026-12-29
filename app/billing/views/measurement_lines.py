@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
@@ -83,6 +85,15 @@ def measurement_line_edit_view(request, line_id: int):
     if line.line_kind == MeasurementLineKind.CONTRACTED and form is not None:
         item_additional_materials = _build_additional_materials_map(form.fields["item"].queryset)
 
+    excess_info = None
+    if line.line_kind == MeasurementLineKind.CONTRACTED and line.item_id and (line.excess_qty or Decimal("0")) > 0:
+        unit_price = (line.item.pu_material or Decimal("0")) + (line.item.pu_labor or Decimal("0"))
+        excess_info = {
+            "excess_qty": line.excess_qty,
+            "excess_value": line.excess_qty * unit_price,
+            "justification": line.excess_justification,
+        }
+
     return render(
         request,
         "billing/measurement_line_form.html",
@@ -90,6 +101,7 @@ def measurement_line_edit_view(request, line_id: int):
             "form": form,
             "histories": histories,
             "item_additional_materials": item_additional_materials,
+            "excess_info": excess_info,
             "period": period,
             "line": line,
             "title": title,

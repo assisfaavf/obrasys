@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 
 {% block title %}Extrato de movimentacoes{% endblock %}
+{% block back_url %}{% url 'stock:reports_home' %}{% endblock %}
 
 {% block content %}
   <h1>Extrato de Stock movements</h1>

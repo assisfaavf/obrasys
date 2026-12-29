@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 
 {% block title %}{{ title }}{% endblock %}
+{% block back_url %}{% if environment %}{% url 'billing:predefined_environment_detail' environment.id %}{% else %}{% url 'billing:predefined_environment_list' project.id %}{% endif %}{% endblock %}
 
 {% block content %}
   <h1>{{ title }}</h1>

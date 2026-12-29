@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 {% load static %}
 {% block title %}{% if withdrawal %}Registrar retirada{% else %}Registrar saída por aplicação{% endif %}{% endblock %}
+{% block back_url %}{% if history %}{{ measurement_url }}{% else %}{{ issues_url }}{% endif %}{% endblock %}
 {% block content %}
   <h1>{% if withdrawal %}Registrar retirada{% else %}Registrar saída por aplicação{% endif %}</h1>
   <p>{{ location }}{% if history %} · Medição {{ history.line.period.number }}{% endif %}</p>

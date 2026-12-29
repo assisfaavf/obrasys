@@ -2,6 +2,7 @@
 {% load billing_format %}
 
 {% block title %}{{ environment.name }}{% endblock %}
+{% block back_url %}{% url 'billing:predefined_environment_list' project.id %}{% endblock %}
 
 {% block content %}
   <style>

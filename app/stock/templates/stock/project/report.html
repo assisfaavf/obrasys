@@ -1,5 +1,6 @@
 {% extends "billing/base.html" %}
 {% block title %}Relatório de Estoque · {{ project }}{% endblock %}
+{% block back_url %}{% url 'stock:project_stock' project.pk %}{% endblock %}
 {% block content %}
   <h1>Relatório de Estoque</h1>
   <p>{{ project }} · <a href="{% url 'stock:project_stock' project.pk %}">Voltar ao estoque da obra</a> ·

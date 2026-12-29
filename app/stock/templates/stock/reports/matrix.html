@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 
 {% block title %}Matriz de saldos{% endblock %}
+{% block back_url %}{% url 'stock:reports_home' %}{% endblock %}
 
 {% block content %}
   <h1>Matriz de saldo por local</h1>
