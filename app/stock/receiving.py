@@ -160,6 +160,43 @@ def description_reference_ids(description, unit, materials):
     return confirmed, references
 
 
+MATCH_STOPWORDS = frozenset({
+    "de", "da", "do", "das", "dos", "p", "para", "com", "c", "em", "a", "o", "e", "ou",
+    "mm", "mm2", "cm", "m", "mt", "un", "pc", "vr", "kg", "l", "lt", "gl", "rl", "v", "kv",
+    "qa", "fab", "marca", "tipo", "serie", "normal", "padrao", "comum", "conjunto",
+})
+COLOR_TOKENS = frozenset({
+    "preto", "preta", "azul", "verde", "branco", "branca", "amarelo", "amarela",
+    "vermelho", "vermelha", "cinza", "marrom", "laranja", "bege",
+})
+POLE_TOKENS = frozenset({"monopolar", "bipolar", "tripolar", "tetrapolar", "unipolar"})
+
+
+def _normalize_size_tokens(tokens: list[str]) -> set[str]:
+    sizes = set()
+    for token in tokens:
+        if not token or not token[0].isdigit():
+            continue
+        cleaned = token.strip()
+        # Normalize trailing zeros on decimals like 4.0 -> 4, while keeping fractions like 3/4 intact
+        if "/" not in cleaned and "." in cleaned:
+            cleaned = cleaned.rstrip("0").rstrip(".")
+        if cleaned:
+            sizes.add(cleaned)
+    return sizes
+
+
+def _normalize_word_tokens(tokens: list[str], brand_words: frozenset[str]) -> set[str]:
+    words = set()
+    for token in tokens:
+        if not token or not token.isalpha():
+            continue
+        if token in MATCH_STOPWORDS or token in brand_words or len(token) <= 1:
+            continue
+        words.add(token)
+    return words
+
+
 def _material_match_signature(material):
     brand = _description_tokens(material.brand)
     brand_words = frozenset(word for word in brand if word.isalpha())
@@ -257,6 +294,7 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
     # 4. Lazily built in-memory indexes for exact & equivalent name fallback
     exact_name_map: dict[tuple[str, tuple[str, ...]], list[Material]] | None = None
     equiv_index: list[tuple[Material, frozenset[str], list[str], list[str]]] | None = None
+    containment_index: list[tuple[Material, str, set[str], set[str], set[str], set[str]]] | None = None
     known_brands = tuple({material.brand for material in materials_list if getattr(material, "brand", "")})
 
     suggestions: dict[int, Material] = {}
@@ -344,6 +382,66 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
                     equiv_matches = by_type
         if len(equiv_matches) == 1:
             suggestions[item_key] = equiv_matches[0]
+            continue
+
+        # Priority 6: safe attribute + containment match for real commercial NF-e descriptions
+        # (e.g. "CABO FLEXIVEL 750V 2,5MM2 PRETO ROLO 100M COBRECOM" -> "Cabo Flexivel 2,5mm Preto")
+        item_inferred = infer_material_attributes(
+            item.description,
+            raw_unit=item.original_unit,
+            known_brands=known_brands,
+        )
+        item_type_cf = item_inferred["item_type"].casefold()
+        if not item_type_cf:
+            continue
+
+        if containment_index is None:
+            containment_index = []
+            for material in materials_list:
+                mat_inferred = infer_material_attributes(material.name, known_brands=known_brands)
+                mat_type = (getattr(material, "item_type", "") or mat_inferred["item_type"]).strip().casefold()
+                if not mat_type:
+                    continue
+                mat_brand_words = frozenset(w for w in _description_tokens(material.brand) if w.isalpha())
+                mat_tokens = list(_description_tokens(material.name))
+                mat_words = _normalize_word_tokens(mat_tokens, mat_brand_words)
+                mat_sizes = _normalize_size_tokens(mat_tokens)
+                mat_colors = mat_words & COLOR_TOKENS
+                mat_poles = mat_words & POLE_TOKENS
+                containment_index.append((material, mat_type, mat_words, mat_sizes, mat_colors, mat_poles))
+
+        src_tokens_list = list(source_tokens)
+        src_words = _normalize_word_tokens(src_tokens_list, frozenset())
+        src_sizes = _normalize_size_tokens(src_tokens_list)
+        src_colors = src_words & COLOR_TOKENS
+        src_poles = src_words & POLE_TOKENS
+
+        contained_matches = []
+        for material, mat_type, mat_words, mat_sizes, mat_colors, mat_poles in containment_index:
+            if mat_type != item_type_cf:
+                continue
+            if not mat_words or not mat_sizes:
+                continue
+            # Every numeric measurement in the catalog material must appear in the NF-e description
+            if not mat_sizes.issubset(src_sizes):
+                continue
+            # Every significant catalog word must appear in the NF-e description
+            if not mat_words.issubset(src_words):
+                continue
+            # Never cross conflicting colors or pole counts
+            if mat_colors and src_colors and mat_colors != src_colors:
+                continue
+            if mat_poles and src_poles and mat_poles != src_poles:
+                continue
+            contained_matches.append(material)
+
+        if len(contained_matches) > 1 and item_inferred["brand"]:
+            brand_cf = item_inferred["brand"].casefold()
+            by_brand = [m for m in contained_matches if (getattr(m, "brand", "") or "").strip().casefold() == brand_cf]
+            if len(by_brand) == 1:
+                contained_matches = by_brand
+        if len(contained_matches) == 1:
+            suggestions[item_key] = contained_matches[0]
 
     return suggestions
 

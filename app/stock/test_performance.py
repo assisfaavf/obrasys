@@ -390,6 +390,59 @@ class StockPerformanceRegressionTests(TestCase):
         self.assertContains(review_resp, 'data-inferred-item-type="Tubo"')
         self.assertContains(review_resp, 'data-inferred-brand="TIGRE"')
 
+    def test_nfe_review_matches_commercial_description_and_prefills_unmatched_new_material(self):
+        unit_vr = Unit.objects.create(code="vr", name="Vara")
+        cabo_25 = Material.objects.create(
+            code="QA-C25", name="Cabo Flexivel 2,5mm Preto", unit=self.unit_m, project=self.project,
+        )
+        Material.objects.create(
+            code="QA-C40", name="Cabo Flexivel 4,0mm Azul", unit=self.unit_m, project=self.project,
+        )
+        receipt, _ = create_receipt(
+            data={
+                "access_key": "7" * 44,
+                "invoice_number": "48712",
+                "source": "Nordeste Materiais Ltda",
+                "supplier_document": "04567890000142",
+                "issued_on": date(2026, 12, 28),
+                "received_on": date(2026, 12, 29),
+                "destination": self.warehouse,
+            },
+            lines=[
+                {
+                    "number": 1,
+                    "supplier_code": "7896501202501",
+                    "description": "CABO FLEXIVEL 750V 2,5MM2 PRETO ROLO 100M COBRECOM",
+                    "original_unit": "MT",
+                    "original_quantity": Decimal("300.0000"),
+                },
+                {
+                    "number": 2,
+                    "supplier_code": "10110100",
+                    "description": "TUBO PVC ESGOTO SERIE NORMAL 100MM BARRA 6M AMANCO",
+                    "original_unit": "VARA",
+                    "original_quantity": Decimal("18.0000"),
+                },
+            ],
+            user=self.user,
+        )
+
+        review_resp = self.client.get(reverse("stock:project_receipt_review", args=[self.project.pk, receipt.pk]))
+        self.assertEqual(review_resp.status_code, 200)
+        forms = review_resp.context["forms"]
+
+        # Item 1 matched existing stock material (and did NOT prefill new_material)
+        self.assertEqual(forms[0]["material"].value(), cabo_25.pk)
+        self.assertFalse(forms[0]["new_material_name"].value())
+
+        # Item 2 had no catalog match -> server pre-filled new_material_* fields directly!
+        self.assertIsNone(forms[1]["material"].value())
+        self.assertEqual(forms[1]["new_material_name"].value(), "TUBO PVC ESGOTO SERIE NORMAL 100MM BARRA 6M AMANCO")
+        self.assertEqual(str(forms[1]["new_material_unit"].value()), str(unit_vr.pk))
+        self.assertEqual(forms[1]["new_material_item_type"].value(), "Tubo")
+        self.assertEqual(forms[1]["new_material_category"].value(), "PVC")
+        self.assertEqual(forms[1]["new_material_brand"].value(), "AMANCO")
+
     def test_movements_report_hides_44_digit_nfe_key_in_display_but_keeps_db_audit(self):
         material = Material.objects.create(
             code="MOV-NOTE-1", name="Disjuntor Teste", unit=self.unit_un, project=self.project,

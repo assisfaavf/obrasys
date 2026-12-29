@@ -168,9 +168,21 @@ class ReceiptReviewForm(ReceiptMaterialForm):
                  item_destinations=None, item_destination_choices=None, split_destinations=False,
                  inferred_new_material=None, **kwargs):
         initial = {"material": suggested_material_id}
+        inferred = inferred_new_material or {}
         if item.new_material_unit_id and kwargs.get("can_add_material"):
             initial.update(new_material_name=item.description, new_material_unit=item.new_material_unit_id)
             initial.update({f"new_material_{key}": value for key, value in item.new_material_attributes.items()})
+        elif not suggested_material_id and kwargs.get("can_add_material") and inferred:
+            if inferred.get("name"):
+                initial["new_material_name"] = inferred["name"]
+            if inferred.get("unit_id"):
+                initial["new_material_unit"] = inferred["unit_id"]
+            if inferred.get("item_type"):
+                initial["new_material_item_type"] = inferred["item_type"]
+            if inferred.get("category"):
+                initial["new_material_category"] = inferred["category"]
+            if inferred.get("brand"):
+                initial["new_material_brand"] = inferred["brand"]
         super().__init__(
             *args, prefix=f"item-{item.pk}", initial=initial, **kwargs,
         )

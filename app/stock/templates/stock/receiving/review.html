@@ -96,7 +96,7 @@
       {% endfor %}
       <button type="submit" class="button primary">Confirmar e atualizar estoque</button>
     </form>
-    <script src="{% static 'stock/receiving_material_search.js' %}" defer></script>
+    <script src="{% static 'stock/receiving_material_search.js' %}?v=2" defer></script>
     {% if destination_form.split_destinations %}
       <script src="{% static 'stock/receipt_item_destinations.js' %}" defer></script>
     {% endif %}

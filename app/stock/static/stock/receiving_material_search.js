@@ -243,5 +243,7 @@
     for (const field of row.querySelectorAll("[data-new-material] input, [data-new-material] select")) {
       field.value = "";
     }
+    const details = row.querySelector("details[data-new-material]");
+    if (details) details.open = false;
   });
 }());
