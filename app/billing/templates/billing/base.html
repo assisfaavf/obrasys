@@ -33,7 +33,7 @@
             <strong>{{ request.user.get_username }}</strong>
             {% if request.user.is_superuser %}
               <span class="account-role">Admin</span>
-            {% else %}
+            {% elif request.user.pk %}
               {% with role=request.user.groups.first %}
                 {% if role %}
                   <span class="account-role">{{ role.name }}</span>
