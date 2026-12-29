@@ -63,6 +63,7 @@ Este documento registra as features implementadas no sistema e deve ser atualiza
 - Em medicoes `DRAFT`, e possivel **Importar materiais do RDO** selecionando um intervalo de datas: o sistema agrupa os apontamentos elegiveis por item da EAP e localizacao, exibe o saldo contratual disponivel (destacando excedentes e apontamentos pendentes de validacao no RDO), importa via consolidacao de linhas com integracao de estoque e registra rastreabilidade (`source_rdo_entry`) impedindo reimportacao duplicada.
 - Seletores de itens da EAP e materiais (medicao individual, lote, ambiente predefinido, RDO e recebimento sem nota) contam com busca assincrona paginada (`/api/search/budget-items/` e `/api/search/materials/`) com navegacao por teclado e fallback nativo.
 - Cada medicao suporta **Data de vencimento (`due_date`)** com transicao automatica para o status financeiro `OVERDUE` (vencido) quando o vencimento e ultrapassado com saldo em aberto, alem da tela dedicada **Contas a Receber** (`/receivables/`) filtravel por cliente, obra, status financeiro e vencimento.
+- Medicoes finalizadas contam com download de **Boletim PDF timbrado** (`POST /measurements/<id>/export/pdf`, em orientacao Paisagem ou Retrato). A atualizacao do **Sienge Mestre** da obra e executada sob demanda na pagina da obra (com indicador de atualizado/desatualizado), mantendo a finalizacao da medicao instantanea. O comando `python manage.py cleanup_exports` limpa arquivos antigos de `assets/exports/` preservando as versoes mais recentes.
 
 ## Carga Inicial de Materiais e Estoque
 

@@ -7,6 +7,7 @@ from core.forms import ProjectLocationTemplateForm
 from core.models import Project
 from core.permissions import ensure_project_access, filter_projects_for_user, rbac_required
 from core.services import apply_location_template_to_project
+from exports.services.retention import get_sienge_master_status
 from utils.paths import get_template_path
 
 
@@ -77,6 +78,11 @@ def project_detail_view(request, project_id: int):
     except FileNotFoundError:
         sienge_template_available = False
         sienge_template_error = "Template ausente: assets/templates/sienge_template.xlsx."
+    sienge_master_status = (
+        get_sienge_master_status(project.id)
+        if request.user.has_perm("exports.add_measurementexport")
+        else None
+    )
     return render(
         request,
         "billing/project_detail.html",
@@ -88,5 +94,6 @@ def project_detail_view(request, project_id: int):
             "template_form": template_form,
             "sienge_template_available": sienge_template_available,
             "sienge_template_error": sienge_template_error,
+            "sienge_master_status": sienge_master_status,
         },
     )

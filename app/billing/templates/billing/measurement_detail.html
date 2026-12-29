@@ -28,6 +28,20 @@
       {% else %}
         <span class="errors">{{ boletim_template_error }}</span>
       {% endif %}
+      {% if can_export_pdf %}
+        {% if pdf_template_available %}
+          <form method="post" action="{% url 'billing:measurement_export_pdf' period.id %}" style="display: inline-flex; gap: 6px; align-items: center;">
+            {% csrf_token %}
+            <select name="layout" aria-label="Orientacao do Boletim PDF">
+              <option value="landscape" selected>Paisagem</option>
+              <option value="portrait">Retrato</option>
+            </select>
+            <button type="submit">Gerar Boletim PDF</button>
+          </form>
+        {% else %}
+          <span class="errors">{{ pdf_template_error }}</span>
+        {% endif %}
+      {% endif %}
       {% if sienge_template_available %}
         <form method="post" action="{% url 'billing:measurement_export_sienge_snapshot' period.id %}">
           {% csrf_token %}

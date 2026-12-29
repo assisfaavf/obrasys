@@ -1,16 +1,23 @@
+import os
+import shutil
 import tempfile
 from decimal import Decimal
 from pathlib import Path
-from shutil import move
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.db.models import Sum
 from django.db.models.functions import Coalesce
 from django.utils.text import slugify
 
-from billing.models import MeasurementLineKind, MeasurementPeriod, SettlementStatus, WorkflowStatus
-from billing.services.measurement_calc import get_item_cumulative
+from billing.models import (
+    FinancialStatus,
+    MeasurementLineKind,
+    MeasurementPeriod,
+    SettlementStatus,
+    WorkflowStatus,
+)
+from billing.services.measurement_calc import _format_br_decimal, get_items_cumulative_map
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -26,28 +33,44 @@ HEADER_FONT_SIZE_PT = 8
 BODY_FONT_SIZE_PT = 7.5
 PORTRAIT_TEMPLATE_NAME = "modelo_boletim.docx"
 LANDSCAPE_TEMPLATE_NAME = "modelo_boletim_landscape.docx"
+DEFAULT_PDF_TIMEOUT_SECONDS = 60
+
+FINANCIAL_STATUS_LABELS = {
+    FinancialStatus.OPEN: "Em aberto",
+    FinancialStatus.PARTIALLY_PAID: "Parcialmente pago",
+    FinancialStatus.OVERDUE: "Vencido",
+    FinancialStatus.PAID: "Quitado",
+}
 
 
 def _to_str(value) -> str:
     if value is None:
         return "-"
-    return str(value)
+    text = str(value).strip()
+    return text or "-"
+
+
+def _format_money_br(value: Decimal | None) -> str:
+    return f"R$ {_format_br_decimal(value or Decimal('0'), 2)}"
 
 
 def _location_str(line) -> str:
-    location = _to_str(getattr(line.location, "code", "-")).strip() or "-"
-    reference = (getattr(line, "application_reference", "") or "").strip()
+    location = _to_str(getattr(line.location, "code", "-"))
+    refs: list[str] = []
+    for history in line.histories.all():
+        ref = (getattr(history, "application_reference", "") or "").strip()
+        if ref and ref not in refs:
+            refs.append(ref)
+    if not refs:
+        line_ref = (getattr(line, "application_reference", "") or "").strip()
+        if line_ref:
+            refs.append(line_ref)
+    reference = " / ".join(refs)
     if not reference:
         return location
     if location == "-":
         return reference
     return f"{location} | {reference}"
-
-
-def _format_decimal(value: Decimal, places: int = 2) -> str:
-    if value is None:
-        value = Decimal("0")
-    return f"{value:.{places}f}"
 
 
 def _clear_body_keep_sectpr(document: Document) -> None:
@@ -64,6 +87,8 @@ def _clear_body_keep_sectpr(document: Document) -> None:
 def _add_heading(document: Document, text: str) -> None:
     paragraph = document.add_paragraph(text)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for run in paragraph.runs:
+        run.bold = True
 
 
 def _add_top_body_spacing(document: Document) -> None:
@@ -232,60 +257,85 @@ def _add_table(
 
 def _build_period_data(period: MeasurementPeriod) -> dict:
     lines = list(
-        period.lines.select_related("item", "location", "extra_unit").order_by("id")
+        period.lines.select_related("item__unit", "location", "extra_unit")
+        .prefetch_related("histories")
+        .order_by("id")
     )
-    contracted_lines = [line for line in lines if line.line_kind == MeasurementLineKind.CONTRACTED]
+    contracted_lines = [line for line in lines if line.line_kind == MeasurementLineKind.CONTRACTED and line.item_id]
     extra_lines = [line for line in lines if line.line_kind == MeasurementLineKind.EXTRA]
 
-    period_qty_by_item: dict[int, Decimal] = {}
+    contracted_lines_by_item: dict[int, list] = {}
     for line in contracted_lines:
-        if line.item_id:
-            period_qty_by_item[line.item_id] = period_qty_by_item.get(line.item_id, Decimal("0")) + (
-                line.qty_period or Decimal("0")
-            )
+        contracted_lines_by_item.setdefault(line.item_id, []).append(line)
+
+    previous_by_item = get_items_cumulative_map(
+        period.project,
+        set(contracted_lines_by_item.keys()),
+        period.number - 1,
+    )
+
+    effective_by_line: dict[int, Decimal] = {}
+    excess_by_line: dict[int, Decimal] = {}
+    period_effective_by_item: dict[int, Decimal] = {}
+
+    for item_id, item_lines in contracted_lines_by_item.items():
+        previous = previous_by_item.get(item_id, Decimal("0"))
+        contracted_qty = item_lines[0].item.qty_contracted or Decimal("0")
+        remaining = contracted_qty - previous
+        total_effective = Decimal("0")
+
+        for line in sorted(item_lines, key=lambda current: current.id):
+            qty_period = line.qty_period or Decimal("0")
+            available = max(remaining, Decimal("0"))
+            effective_qty = min(qty_period, available)
+            excess_qty = max(qty_period - effective_qty, Decimal("0"))
+            remaining -= effective_qty
+            total_effective += effective_qty
+            effective_by_line[line.id] = effective_qty
+            excess_by_line[line.id] = excess_qty
+
+        period_effective_by_item[item_id] = total_effective
 
     contracted_rows: list[list[str]] = []
     excedentes_rows: list[list[str]] = []
 
     for line in contracted_lines:
-        if not line.item:
-            continue
-        previous = get_item_cumulative(period.project, line.item_id, period.number - 1)
-        accumulated = previous + period_qty_by_item.get(line.item_id, Decimal("0"))
+        effective_qty = effective_by_line.get(line.id, Decimal("0"))
+        excess_qty = excess_by_line.get(line.id, Decimal("0"))
+        previous = previous_by_item.get(line.item_id, Decimal("0"))
+        accumulated = previous + period_effective_by_item.get(line.item_id, Decimal("0"))
         contracted_qty = line.item.qty_contracted or Decimal("0")
         balance = contracted_qty - accumulated
-        percent = Decimal("0")
-        if contracted_qty > 0:
-            percent = (accumulated / contracted_qty) * Decimal("100")
+        percent = (accumulated / contracted_qty * Decimal("100")) if contracted_qty > 0 else Decimal("0")
         unit_price = (line.item.pu_material or Decimal("0")) + (line.item.pu_labor or Decimal("0"))
-        line_value = (line.qty_period or Decimal("0")) * unit_price
+        line_value = effective_qty * unit_price
 
         contracted_rows.append(
             [
                 _to_str(line.item.eap_code),
                 _to_str(line.item.description),
                 _location_str(line),
-                _format_decimal(line.qty_period or Decimal("0"), 3),
-                _format_decimal(previous, 3),
-                _format_decimal(accumulated, 3),
-                _format_decimal(contracted_qty, 3),
-                _format_decimal(balance, 3),
-                _format_decimal(percent, 2) + "%",
-                _format_decimal(line_value, 2),
-                _to_str(line.justification or "-"),
+                _format_br_decimal(effective_qty, 3),
+                _format_br_decimal(previous, 3),
+                _format_br_decimal(accumulated, 3),
+                _format_br_decimal(contracted_qty, 3),
+                _format_br_decimal(balance, 3),
+                f"{_format_br_decimal(percent, 2)}%",
+                _format_money_br(line_value),
+                _to_str(line.excess_justification or line.note or "-"),
             ]
         )
 
-        if accumulated > contracted_qty:
-            excedente = accumulated - contracted_qty
+        if excess_qty > 0:
             excedentes_rows.append(
                 [
                     _to_str(line.item.eap_code),
                     _to_str(line.item.description),
-                    _format_decimal(contracted_qty, 3),
-                    _format_decimal(accumulated, 3),
-                    _format_decimal(excedente, 3),
-                    _to_str(line.justification or "-"),
+                    _location_str(line),
+                    _format_br_decimal(contracted_qty, 3),
+                    _format_br_decimal(excess_qty, 3),
+                    _format_money_br(excess_qty * unit_price),
+                    _to_str(line.excess_justification or "-"),
                 ]
             )
 
@@ -299,10 +349,10 @@ def _build_period_data(period: MeasurementPeriod) -> dict:
                 _to_str(line.extra_description),
                 _to_str(getattr(line.extra_unit, "code", "-")),
                 _to_str(getattr(line.location, "code", "-")),
-                _format_decimal(line.qty_period or Decimal("0"), 3),
-                _format_decimal(line.extra_pu_material or Decimal("0"), 4),
-                _format_decimal(line.extra_pu_labor or Decimal("0"), 4),
-                _format_decimal(total_line, 2),
+                _format_br_decimal(line.qty_period or Decimal("0"), 3),
+                _format_money_br(line.extra_pu_material or Decimal("0")),
+                _format_money_br(line.extra_pu_labor or Decimal("0")),
+                _format_money_br(total_line),
                 _to_str(line.justification or "-"),
             ]
         )
@@ -313,8 +363,12 @@ def _build_period_data(period: MeasurementPeriod) -> dict:
         .get("total")
         or Decimal("0")
     )
-    total_due = period.total_indexed_snapshot or period.total_total_snapshot or Decimal("0")
-    balance_due = total_due - paid
+    total_due = (
+        period.total_indexed_snapshot
+        if (period.total_indexed_snapshot or Decimal("0")) > 0
+        else (period.total_total_snapshot or Decimal("0"))
+    )
+    balance_due = max(total_due - paid, Decimal("0"))
 
     return {
         "contracted_rows": contracted_rows,
@@ -329,16 +383,16 @@ def _build_period_data(period: MeasurementPeriod) -> dict:
 def _column_config(layout: str) -> dict:
     if layout == "landscape":
         return {
-            "contracted": [6, 35, 6, 6, 6, 6, 6, 6, 5, 7, 11],
-            "extras": [38, 7, 5, 7, 8, 8, 8, 19],
-            "excedentes": [9, 45, 10, 10, 10, 16],
+            "contracted": [6, 33, 8, 6, 6, 6, 6, 6, 5, 8, 10],
+            "extras": [36, 6, 6, 7, 9, 9, 9, 18],
+            "excedentes": [8, 34, 10, 10, 10, 11, 17],
             "summary": [45, 55],
             "signatures": [50, 50],
         }
     return {
-        "contracted": [7, 27, 7, 7, 7, 7, 7, 7, 6, 8, 10],
-        "extras": [30, 8, 7, 8, 9, 9, 9, 20],
-        "excedentes": [10, 40, 12, 12, 12, 14],
+        "contracted": [7, 25, 8, 7, 7, 7, 7, 7, 6, 9, 10],
+        "extras": [28, 7, 7, 8, 10, 10, 10, 20],
+        "excedentes": [9, 30, 11, 10, 10, 12, 18],
         "summary": [45, 55],
         "signatures": [50, 50],
     }
@@ -349,8 +403,14 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
     columns = _column_config(layout)
 
     _add_top_body_spacing(document)
-    _add_heading(document, f"BOLETIM DE MEDICAO - {period.project.name}")
-    _add_heading(document, f"MEDICAO {period.number:02d} | REF {period.ref_month:%Y-%m}")
+    _add_heading(document, f"BOLETIM DE MEDIÇÃO — {period.project.name}")
+    _add_heading(
+        document,
+        (
+            f"MEDIÇÃO {period.number:02d} | REF {period.ref_month:%m/%Y} | "
+            f"PERÍODO {period.start_date:%d/%m/%Y} A {period.end_date:%d/%m/%Y}"
+        ),
+    )
     document.add_paragraph("")
 
     _add_heading(document, "A) ITENS CONTRATADOS")
@@ -359,16 +419,16 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
             document,
             [
                 "EAP",
-                "Descricao",
+                "Descrição",
                 "Local",
-                "Qtd periodo",
+                "Qtd período",
                 "Anterior",
                 "Acumulado",
                 "Contratado",
                 "Saldo",
                 "%",
-                "Valor periodo",
-                "Justificativa",
+                "Valor período",
+                "Observação / Justif.",
             ],
             data["contracted_rows"],
             column_widths=columns["contracted"],
@@ -378,17 +438,17 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
         document.add_paragraph("Sem itens contratados.")
     document.add_page_break()
 
-    _add_heading(document, "B) EXTRAS")
+    _add_heading(document, "B) ITENS EXTRAS")
     if data["extra_rows"]:
         _add_table(
             document,
             [
-                "Descricao",
+                "Descrição",
                 "Unidade",
                 "Local",
                 "Qtd",
                 "PU material",
-                "PU mao de obra",
+                "PU mão de obra",
                 "Total",
                 "Justificativa",
             ],
@@ -397,17 +457,17 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
             description_columns={0, 7},
         )
     else:
-        document.add_paragraph("Sem extras.")
+        document.add_paragraph("Sem itens extras.")
     document.add_page_break()
 
     if data["excedentes_rows"]:
         _add_heading(document, "C) EXCEDENTES")
         _add_table(
             document,
-            ["EAP", "Descricao", "Contratado", "Acumulado", "Excedente", "Justificativa"],
+            ["EAP", "Descrição", "Local", "Contratado", "Excedente", "Valor excedente", "Justificativa"],
             data["excedentes_rows"],
             column_widths=columns["excedentes"],
-            description_columns={1, 5},
+            description_columns={1, 6},
         )
         document.add_page_break()
 
@@ -416,14 +476,19 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
         document,
         ["Campo", "Valor"],
         [
-            ["Total material", _format_decimal(period.total_material_snapshot, 2)],
-            ["Total mao de obra", _format_decimal(period.total_labor_snapshot, 2)],
-            ["Total medicao", _format_decimal(period.total_total_snapshot, 2)],
-            ["Total corrigido (INCC)", _format_decimal(period.total_indexed_snapshot, 2)],
-            ["INCC codigo", _to_str(period.index_code_snapshot or "-")],
-            ["INCC fator", _format_decimal(period.index_factor_snapshot or Decimal("1"), 6)],
-            ["Pago (ACTIVE)", _format_decimal(data["paid"], 2)],
-            ["Saldo financeiro", _format_decimal(data["balance_due"], 2)],
+            ["Total material", _format_money_br(period.total_material_snapshot)],
+            ["Total mão de obra", _format_money_br(period.total_labor_snapshot)],
+            ["Total medição", _format_money_br(period.total_total_snapshot)],
+            ["Total corrigido (INCC)", _format_money_br(data["total_due"])],
+            ["INCC código", _to_str(period.index_code_snapshot or "-")],
+            ["INCC fator", _format_br_decimal(period.index_factor_snapshot or Decimal("1"), 6)],
+            ["Vencimento", period.due_date.strftime("%d/%m/%Y") if period.due_date else "-"],
+            [
+                "Status financeiro",
+                FINANCIAL_STATUS_LABELS.get(period.financial_status, period.financial_status),
+            ],
+            ["Recebido (ativo)", _format_money_br(data["paid"])],
+            ["Saldo a receber", _format_money_br(data["balance_due"])],
         ],
         column_widths=columns["summary"],
         description_columns={0},
@@ -431,43 +496,48 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
 
     document.add_paragraph("")
     signatures = document.add_table(rows=2, cols=2)
-    signatures.rows[0].cells[0].text = "Responsavel contratante"
-    signatures.rows[0].cells[1].text = "Responsavel contratado"
+    signatures.rows[0].cells[0].text = "Responsável contratante"
+    signatures.rows[0].cells[1].text = "Responsável contratado"
     signatures.rows[1].cells[0].text = "____________________________"
     signatures.rows[1].cells[1].text = "____________________________"
     _style_table(signatures, column_widths=columns["signatures"], description_columns=set())
 
 
-@transaction.atomic
-def generate_pdf_boletim(period_id: int, layout: str = "landscape"):
-    period = (
-        MeasurementPeriod.objects.select_related("project")
-        .prefetch_related("lines__item", "lines__location", "lines__extra_unit", "settlements")
-        .get(pk=period_id)
-    )
+def _atomic_write_pdf(source_pdf_path: Path, target_pdf_path: Path) -> None:
+    target_pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_target = target_pdf_path.with_name(f".{target_pdf_path.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copy2(str(source_pdf_path), str(tmp_target))
+        os.replace(str(tmp_target), str(target_pdf_path))
+    finally:
+        if tmp_target.exists():
+            tmp_target.unlink(missing_ok=True)
+
+
+def generate_pdf_boletim(period_id: int, layout: str = "landscape", *, created_by=None):
+    period = MeasurementPeriod.objects.select_related("project").get(pk=period_id)
 
     normalized_layout = (layout or "landscape").strip().lower()
     is_valid_layout = normalized_layout in {"portrait", "landscape"}
     layout_token = normalized_layout if is_valid_layout else "invalid"
 
-    template_name = PORTRAIT_TEMPLATE_NAME
-    if normalized_layout == "landscape":
-        template_name = LANDSCAPE_TEMPLATE_NAME
+    template_name = LANDSCAPE_TEMPLATE_NAME if normalized_layout == "landscape" else PORTRAIT_TEMPLATE_NAME
 
     project_id = period.project_id
     slug_project = slugify(period.project.name) or f"project-{project_id}"
     filename = f"Medicao_{period.number:02d}_{period.ref_month:%Y-%m}_{slug_project}_{layout_token}.pdf"
-    export_dir = get_exports_dir() / str(project_id)
-    export_dir.mkdir(parents=True, exist_ok=True)
+    exports_root = get_exports_dir()
+    export_dir = exports_root / str(project_id)
     target_pdf_path = export_dir / filename
-    relative_file_path = str(target_pdf_path.relative_to(get_exports_dir()))
+    relative_file_path = str(target_pdf_path.relative_to(exports_root))
+    pdf_timeout = int(getattr(settings, "OBRASYS_PDF_TIMEOUT_SECONDS", DEFAULT_PDF_TIMEOUT_SECONDS))
 
     try:
         if not is_valid_layout:
             raise ValidationError("Layout invalido. Use 'portrait' ou 'landscape'.")
 
-        if period.workflow_status == WorkflowStatus.DRAFT:
-            raise ValidationError("Nao e permitido gerar PDF para periodo em DRAFT.")
+        if period.workflow_status in {WorkflowStatus.DRAFT, WorkflowStatus.CANCELLED}:
+            raise ValidationError("O Boletim PDF timbrado so pode ser gerado para medicoes finalizadas (fora de DRAFT/CANCELLED).")
 
         try:
             template_path = get_template_path(template_name)
@@ -488,8 +558,8 @@ def generate_pdf_boletim(period_id: int, layout: str = "landscape"):
             _render_docx_content(document, period, normalized_layout)
             document.save(str(temp_docx_path))
 
-            generated_pdf = convert_docx_to_pdf(temp_docx_path, tmp_dir_path)
-            move(str(generated_pdf), str(target_pdf_path))
+            generated_pdf = convert_docx_to_pdf(temp_docx_path, tmp_dir_path, timeout=pdf_timeout)
+            _atomic_write_pdf(generated_pdf, target_pdf_path)
 
         export_record = MeasurementExport.objects.create(
             project=period.project,
@@ -497,6 +567,8 @@ def generate_pdf_boletim(period_id: int, layout: str = "landscape"):
             export_type=ExportType.PDF_TIMBRADO,
             file_path=relative_file_path,
             status=ExportStatus.OK,
+            summary_json={"layout": normalized_layout},
+            created_by=created_by if getattr(created_by, "is_authenticated", False) else None,
         )
         return export_record, target_pdf_path
 
@@ -508,5 +580,7 @@ def generate_pdf_boletim(period_id: int, layout: str = "landscape"):
             file_path=relative_file_path,
             status=ExportStatus.ERROR,
             error_message=str(exc),
+            summary_json={"layout": normalized_layout},
+            created_by=created_by if getattr(created_by, "is_authenticated", False) else None,
         )
         return export_record, None

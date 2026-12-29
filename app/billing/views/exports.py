@@ -44,6 +44,44 @@ def measurement_export_xlsx_view(request, measurement_id: int):
 
 @rbac_required("exports.add_measurementexport")
 @require_POST
+def measurement_export_pdf_view(request, measurement_id: int):
+    import billing.views as billing_views
+
+    period = get_object_or_404(MeasurementPeriod, pk=measurement_id)
+    ensure_project_access(request.user, period.project_id)
+    layout = (request.POST.get("layout") or "landscape").strip().lower()
+    if layout not in {"landscape", "portrait"}:
+        layout = "landscape"
+
+    export_record, pdf_path = billing_views.generate_pdf_boletim(
+        period.id,
+        layout=layout,
+        created_by=request.user,
+    )
+
+    if export_record.status != ExportStatus.OK or pdf_path is None:
+        logger.warning(
+            "Falha ao gerar boletim PDF da medicao %s (export_id=%s): %s",
+            period.id,
+            export_record.id,
+            export_record.error_message,
+        )
+        messages.error(
+            request,
+            "Falha ao gerar boletim PDF timbrado. Verifique se a medicao esta finalizada e consulte o historico de exportacoes.",
+        )
+        return redirect("billing:measurement_detail", measurement_id=period.id)
+
+    return FileResponse(
+        open(pdf_path, "rb"),
+        as_attachment=True,
+        filename=pdf_path.name,
+        content_type="application/pdf",
+    )
+
+
+@rbac_required("exports.add_measurementexport")
+@require_POST
 def measurement_export_sienge_snapshot_view(request, measurement_id: int):
     import billing.views as billing_views
 
