@@ -47,8 +47,8 @@ class ProjectWorkOrderInfoForm(forms.ModelForm):
             "additional_notes",
         )
         widgets = {
-            "work_start_date": forms.DateInput(attrs={"type": "date"}),
-            "expected_end_date": forms.DateInput(attrs={"type": "date"}),
+            "work_start_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "expected_end_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "additional_notes": forms.Textarea(attrs={"rows": 4}),
         }
         labels = {
@@ -80,7 +80,7 @@ class DailyWorkLogForm(forms.ModelForm):
             "interruption_reason",
         )
         widgets = {
-            "log_date": forms.DateInput(attrs={"type": "date"}),
+            "log_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
             "general_observation": forms.Textarea(attrs={"rows": 3}),
             "interruption_reason": forms.Textarea(attrs={"rows": 3}),

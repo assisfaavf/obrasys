@@ -25,7 +25,10 @@ class IssueHeaderForm(forms.Form):
     project_location = forms.ModelChoiceField(label="Apartamento ou área comum", queryset=ProjectLocation.objects.none())
     environment = forms.ModelChoiceField(label="Ambiente", queryset=PredefinedEnvironment.objects.none(), required=False)
     discipline = forms.ModelChoiceField(label="Disciplina", queryset=Discipline.objects.filter(is_active=True))
-    application_date = forms.DateField(label="Data da aplicação", widget=forms.DateInput(attrs={"type": "date"}))
+    application_date = forms.DateField(
+        label="Data da aplicação",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
     responsible = forms.CharField(label="Responsável", max_length=150)
     reference = forms.CharField(label="Referência da aplicação", max_length=150, required=False)
 
@@ -111,7 +114,10 @@ class WithdrawalApplicationForm(forms.Form):
     period = forms.ModelChoiceField(label="Medição em rascunho", queryset=MeasurementPeriod.objects.none())
     budget_item = forms.ModelChoiceField(label="Item da EAP", queryset=BudgetItem.objects.none())
     project_location = forms.ModelChoiceField(label="Apartamento ou área comum", queryset=ProjectLocation.objects.none())
-    application_date = forms.DateField(label="Data da aplicação", widget=forms.DateInput(attrs={"type": "date"}))
+    application_date = forms.DateField(
+        label="Data da aplicação",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
     quantity = quantity_field("Quantidade aplicada")
     measured_quantity = quantity_field("Quantidade na unidade da medição, se diferente", required=False)
     reason = forms.CharField(label="Justificativa da correspondência", max_length=255, required=False)
