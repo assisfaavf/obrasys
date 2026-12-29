@@ -70,6 +70,7 @@ class MeasurementPeriodAdmin(admin.ModelAdmin):
         "project",
         "number",
         "ref_month",
+        "due_date",
         "workflow_status",
         "financial_status",
         "finalized_at",

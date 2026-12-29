@@ -130,6 +130,10 @@ def transition_measurement_status(period, to_status: str, user=None, note: str |
         note=note,
         changed_by=user if getattr(user, "is_authenticated", False) else None,
     )
+    from billing.services.measurement_calc import update_financial_status
+
+    update_financial_status(locked_period.id)
+    locked_period.refresh_from_db()
     return locked_period
 
 

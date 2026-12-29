@@ -13,6 +13,14 @@
         <span class="module-action">Abrir obras <span aria-hidden="true">&rarr;</span></span>
       </a>
     {% endif %}
+    {% if not request.user.is_authenticated or perms.billing.view_measurementperiod %}
+      <a class="module module-finance" href="{% url 'billing:receivables' %}">
+        <span class="module-mark" aria-hidden="true">&#36;</span>
+        <h2>Contas a Receber</h2>
+        <p>Faturamento, vencimentos, baixas parciais e t&iacute;tulos vencidos.</p>
+        <span class="module-action">Abrir contas a receber <span aria-hidden="true">&rarr;</span></span>
+      </a>
+    {% endif %}
     {% if not request.user.is_authenticated or perms.stock.view_stockbalance %}
       <a class="module module-stock" href="{% url 'stock:reports_home' %}">
         <span class="module-mark" aria-hidden="true">&#9636;</span>

@@ -1,0 +1,213 @@
+{% extends "billing/base.html" %}
+{% load billing_format %}
+
+{% block title %}Contas a Receber | Obrasys{% endblock %}
+{% block back_url %}{% url 'billing:home' %}{% endblock %}
+
+{% block content %}
+  <style>
+    .receivables-filters {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+
+    .receivables-filters p {
+      margin: 0;
+    }
+
+    .receivables-filters select,
+    .receivables-filters input[type="date"] {
+      width: 100%;
+      box-sizing: border-box;
+    }
+
+    .fin-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .fin-pill-paid {
+      background: #e4f1ea;
+      color: #155b43;
+    }
+
+    .fin-pill-partial {
+      background: #fef3c7;
+      color: #92400e;
+    }
+
+    .fin-pill-overdue {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+
+    .fin-pill-open {
+      background: #e5e7eb;
+      color: #374151;
+    }
+
+    tr.receivable-overdue-row td {
+      background: #fff8f8;
+    }
+  </style>
+
+  <h1>Contas a Receber</h1>
+  <p class="muted">Acompanhamento de medi&ccedil;&otilde;es faturadas, vencimentos, baixas parciais e t&iacute;tulos vencidos (refer&ecirc;ncia: {{ today|date:"d/m/Y" }}).</p>
+
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-label">Total faturado</div>
+      <div class="kpi-value">{{ summary.total_billed|br_money }}</div>
+      <div class="kpi-sub">{{ summary.count }} medi&ccedil;&atilde;o(&otilde;es) no filtro</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Total recebido</div>
+      <div class="kpi-value">{{ summary.total_received|br_money }}</div>
+      <div class="kpi-sub">Pagamentos e abatimentos ativos</div>
+    </div>
+    <div class="kpi-card {% if summary.total_balance_due > 0 %}kpi-card-warning{% endif %}">
+      <div class="kpi-label">Saldo a receber</div>
+      <div class="kpi-value">{{ summary.total_balance_due|br_money }}</div>
+      <div class="kpi-sub">Em aberto + parcial + vencido</div>
+    </div>
+    <div class="kpi-card {% if summary.overdue_count %}kpi-card-danger{% endif %}">
+      <div class="kpi-label">Total vencido</div>
+      <div class="kpi-value">{{ summary.total_overdue|br_money }}</div>
+      <div class="kpi-sub">{{ summary.overdue_count }} t&iacute;tulo(s) vencido(s)</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Filtros</h2>
+    <form method="get" class="receivables-filters">
+      <p>
+        <label for="id_client">Cliente</label>
+        <select id="id_client" name="client">
+          <option value="">Todos os clientes</option>
+          {% for c in clients %}
+            <option value="{{ c.id }}"{% if filters.client == c.id %} selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </p>
+      <p>
+        <label for="id_project">Obra</label>
+        <select id="id_project" name="project">
+          <option value="">Todas as obras</option>
+          {% for p in projects %}
+            <option value="{{ p.id }}"{% if filters.project == p.id %} selected{% endif %}>{{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </p>
+      <p>
+        <label for="id_financial_status">Status financeiro</label>
+        <select id="id_financial_status" name="financial_status">
+          <option value="">Todos</option>
+          <option value="UNPAID"{% if filters.financial_status == "UNPAID" %} selected{% endif %}>A receber (Em aberto / Parcial / Vencido)</option>
+          <option value="OVERDUE"{% if filters.financial_status == "OVERDUE" %} selected{% endif %}>Vencido (OVERDUE)</option>
+          <option value="OPEN"{% if filters.financial_status == "OPEN" %} selected{% endif %}>Em aberto (OPEN)</option>
+          <option value="PARTIALLY_PAID"{% if filters.financial_status == "PARTIALLY_PAID" %} selected{% endif %}>Parcialmente pago (PARTIALLY_PAID)</option>
+          <option value="PAID"{% if filters.financial_status == "PAID" %} selected{% endif %}>Quitado (PAID)</option>
+        </select>
+      </p>
+      <p>
+        <label for="id_due_filter">Vencimento</label>
+        <select id="id_due_filter" name="due_filter">
+          <option value="">Qualquer prazo</option>
+          <option value="OVERDUE"{% if filters.due_filter == "OVERDUE" %} selected{% endif %}>Vencidos</option>
+          <option value="DUE_7"{% if filters.due_filter == "DUE_7" %} selected{% endif %}>Vencem em 7 dias</option>
+          <option value="DUE_30"{% if filters.due_filter == "DUE_30" %} selected{% endif %}>Vencem em 30 dias</option>
+          <option value="NO_DUE_DATE"{% if filters.due_filter == "NO_DUE_DATE" %} selected{% endif %}>Sem data de vencimento</option>
+        </select>
+      </p>
+      <p>
+        <label for="id_due_from">Vencimento de</label>
+        <input type="date" id="id_due_from" name="due_from" value="{{ filters.due_from }}">
+      </p>
+      <p>
+        <label for="id_due_to">Vencimento at&eacute;</label>
+        <input type="date" id="id_due_to" name="due_to" value="{{ filters.due_to }}">
+      </p>
+      <p class="actions" style="margin: 0;">
+        <button type="submit" class="button primary">Filtrar</button>
+        <a href="{% url 'billing:receivables' %}">Limpar</a>
+      </p>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>T&iacute;tulos / Medi&ccedil;&otilde;es faturadas</h2>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Cliente</th>
+            <th>Obra</th>
+            <th>Medi&ccedil;&atilde;o</th>
+            <th>Ref.</th>
+            <th>Vencimento</th>
+            <th>Workflow</th>
+            <th>Status financeiro</th>
+            <th>Faturado</th>
+            <th>Recebido</th>
+            <th>Saldo a receber</th>
+            <th>A&ccedil;&otilde;es</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr{% if row.period.financial_status == "OVERDUE" %} class="receivable-overdue-row"{% endif %}>
+              <td>{{ row.period.project.client.name }}</td>
+              <td><a href="{% url 'billing:project_detail' row.period.project_id %}">{{ row.period.project.name }}</a></td>
+              <td><a href="{% url 'billing:measurement_detail' row.period.id %}">Medi&ccedil;&atilde;o {{ row.period.number }}</a></td>
+              <td>{{ row.period.ref_month|date:"m/Y" }}</td>
+              <td>
+                {% if row.period.due_date %}
+                  <strong>{{ row.period.due_date|date:"d/m/Y" }}</strong>
+                  {% if row.due_note %}
+                    <div class="{% if row.period.financial_status == 'OVERDUE' %}errors{% else %}muted{% endif %}" style="font-size: 0.82rem;">{{ row.due_note }}</div>
+                  {% endif %}
+                {% else %}
+                  <span class="muted">N&atilde;o definido</span>
+                {% endif %}
+              </td>
+              <td>{{ row.period.workflow_status }}</td>
+              <td>
+                {% if row.period.financial_status == "PAID" %}
+                  <span class="fin-pill fin-pill-paid">{{ row.status_label }}</span>
+                {% elif row.period.financial_status == "OVERDUE" %}
+                  <span class="fin-pill fin-pill-overdue">{{ row.status_label }}</span>
+                {% elif row.period.financial_status == "PARTIALLY_PAID" %}
+                  <span class="fin-pill fin-pill-partial">{{ row.status_label }}</span>
+                {% else %}
+                  <span class="fin-pill fin-pill-open">{{ row.status_label }}</span>
+                {% endif %}
+              </td>
+              <td>{{ row.billed|br_money }}</td>
+              <td>{{ row.paid|br_money }}</td>
+              <td{% if row.period.financial_status == "OVERDUE" %} class="cell-excess"{% endif %}>{{ row.balance|br_money }}</td>
+              <td>
+                <a href="{% url 'billing:measurement_detail' row.period.id %}#pagamentos">
+                  {% if perms.billing.add_measurementsettlement and row.period.financial_status != "PAID" %}
+                    Registrar baixa
+                  {% else %}
+                    Abrir
+                  {% endif %}
+                </a>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="11">Nenhuma medi&ccedil;&atilde;o faturada encontrada para os filtros selecionados.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

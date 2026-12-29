@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from billing.forms import (
     ContractedLineAddForm,
     ExtraLineForm,
+    MeasurementDueDateForm,
     MeasurementPeriodForm,
     SettlementForm,
     SupplyLineAddForm,
@@ -21,6 +22,7 @@ from billing.models import (
     WorkflowStatus,
 )
 from billing.services.measurement_calc import (
+    COLLECTIBLE_WORKFLOW_STATUSES,
     compute_incc_factor,
     compute_indexed_total,
     compute_period_totals,
@@ -87,6 +89,12 @@ def _handle_measurement_detail_post(request, period: MeasurementPeriod, *, is_dr
     if action == "add_settlement":
         if not request.user.has_perm("billing.add_measurementsettlement"):
             raise PermissionDenied("Você não possui permissão para registrar pagamentos/abatimentos.")
+    elif action == "update_due_date":
+        if not (
+            request.user.has_perm("billing.change_measurementperiod")
+            or request.user.has_perm("billing.add_measurementsettlement")
+        ):
+            raise PermissionDenied("Você não possui permissão para alterar a data de vencimento.")
     elif action in {
         "update_period",
         "add_contracted",
@@ -107,7 +115,20 @@ def _handle_measurement_detail_post(request, period: MeasurementPeriod, *, is_dr
         forms_state["period_form"] = period_form
         if period_form.is_valid():
             period_form.save()
+            update_financial_status(period.id)
             messages.success(request, "Dados da medicao atualizados.")
+            return redirect("billing:measurement_detail", measurement_id=period.id)
+
+    elif action == "update_due_date":
+        if period.workflow_status == WorkflowStatus.CANCELLED:
+            messages.error(request, "Nao e possivel alterar o vencimento de uma medicao cancelada.")
+            return redirect("billing:measurement_detail", measurement_id=period.id)
+        due_date_form = MeasurementDueDateForm(request.POST, instance=period, prefix="due")
+        forms_state["due_date_form"] = due_date_form
+        if due_date_form.is_valid():
+            due_date_form.save()
+            update_financial_status(period.id)
+            messages.success(request, "Data de vencimento atualizada.")
             return redirect("billing:measurement_detail", measurement_id=period.id)
 
     elif action in {"add_contracted", "add_supply"}:
@@ -242,6 +263,9 @@ def measurement_detail_view(request, measurement_id: int):
 
     period = get_object_or_404(MeasurementPeriod.objects.select_related("project"), pk=measurement_id)
     ensure_project_access(request.user, period.project)
+    if period.workflow_status in COLLECTIBLE_WORKFLOW_STATUSES:
+        update_financial_status(period.id)
+        period.refresh_from_db(fields=["financial_status"])
     is_draft = period.workflow_status == WorkflowStatus.DRAFT
     boletim_template_available = True
     boletim_template_error = ""
@@ -260,6 +284,7 @@ def measurement_detail_view(request, measurement_id: int):
 
     forms_state = {
         "period_form": MeasurementPeriodForm(instance=period, prefix="period"),
+        "due_date_form": MeasurementDueDateForm(instance=period, prefix="due"),
         "contracted_form": ContractedLineAddForm(period=period, prefix="contracted"),
         "supply_form": SupplyLineAddForm(period=period, prefix="supply"),
         "extra_form": ExtraLineForm(period=period, prefix="extra"),
@@ -403,6 +428,11 @@ def measurement_detail_view(request, measurement_id: int):
             "sienge_template_available": sienge_template_available,
             "sienge_template_error": sienge_template_error,
             "period_form": forms_state["period_form"],
+            "due_date_form": forms_state["due_date_form"],
+            "can_edit_due_date": (
+                request.user.has_perm("billing.change_measurementperiod")
+                or request.user.has_perm("billing.add_measurementsettlement")
+            ),
             "contracted_form": contracted_form,
             "supply_form": forms_state["supply_form"],
             "extra_form": forms_state["extra_form"],

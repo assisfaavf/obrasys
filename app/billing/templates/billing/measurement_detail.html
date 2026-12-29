@@ -9,8 +9,9 @@
   <h1>{{ period.project.name }} - Medicao {{ period.number }}</h1>
   <p class="muted">
     Workflow: {{ period.workflow_status }} |
-    Financial: {{ period.financial_status }} |
-    Ref: {{ period.ref_month|date:"m/Y" }}
+    Financial: <strong{% if period.financial_status == "OVERDUE" %} class="errors"{% endif %}>{{ period.financial_status }}</strong> |
+    Ref: {{ period.ref_month|date:"m/Y" }} |
+    Vencimento: {% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}-{% endif %}
   </p>
 
   <div class="actions">
@@ -191,8 +192,20 @@
         <button type="submit">Salvar dados</button>
       </form>
     {% else %}
-      <p>Inicio: {{ period.start_date }} | Fim: {{ period.end_date }}</p>
+      <p>Inicio: {{ period.start_date|date:"d/m/Y" }} | Fim: {{ period.end_date|date:"d/m/Y" }} | Vencimento: {% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}Nao definido{% endif %}</p>
       <p>Notas: {{ period.notes|default:"-" }}</p>
+      {% if can_edit_due_date and period.workflow_status != "CANCELLED" %}
+        <form method="post" class="actions" style="align-items: flex-end; margin-top: 8px;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="update_due_date">
+          <div>
+            {{ due_date_form.due_date.label_tag }}
+            {{ due_date_form.due_date }}
+            {{ due_date_form.due_date.errors }}
+          </div>
+          <button type="submit">Atualizar vencimento</button>
+        </form>
+      {% endif %}
     {% endif %}
   </div>
 
@@ -459,7 +472,7 @@
     {% endif %}
   </div>
 
-  <div class="card">
+  <div class="card" id="pagamentos">
     <h2>Pagamentos / abatimentos</h2>
     <table>
       <thead>

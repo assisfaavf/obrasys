@@ -27,6 +27,9 @@
           {% if not request.user.is_authenticated or perms.core.view_project %}
             <a href="{% url 'billing:project_list' %}"{% if request.resolver_match.url_name == 'project_list' %} aria-current="page"{% endif %}>Obras</a>
           {% endif %}
+          {% if not request.user.is_authenticated or perms.billing.view_measurementperiod %}
+            <a href="{% url 'billing:receivables' %}"{% if request.resolver_match.url_name == 'receivables' %} aria-current="page"{% endif %}>Contas a Receber</a>
+          {% endif %}
           {% if not request.user.is_authenticated or perms.stock.view_stockbalance %}
             <a href="{% url 'stock:reports_home' %}"{% if request.resolver_match.url_name == 'reports_home' %} aria-current="page"{% endif %}>Estoque</a>
           {% endif %}

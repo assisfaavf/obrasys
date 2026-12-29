@@ -2,7 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import DecimalField, ExpressionWrapper, F, Sum, Value
+from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -358,7 +358,16 @@ def finalize_period(period_id: int, user=None):
         return period
 
 
-def update_financial_status(period_id: int):
+COLLECTIBLE_WORKFLOW_STATUSES = (
+    WorkflowStatus.FINALIZED,
+    WorkflowStatus.SENT,
+    WorkflowStatus.IN_REVIEW,
+    WorkflowStatus.AUTHORIZED,
+)
+
+
+def update_financial_status(period_id: int, *, reference_date=None):
+    today = reference_date or timezone.localdate()
     period = MeasurementPeriod.objects.get(pk=period_id)
     paid = (
         MeasurementSettlement.objects.filter(
@@ -374,14 +383,54 @@ def update_financial_status(period_id: int):
     if total <= 0:
         total = period.total_total_snapshot
 
-    if paid == 0:
-        new_status = FinancialStatus.OPEN
-    elif paid < total:
+    is_collectible = period.workflow_status in COLLECTIBLE_WORKFLOW_STATUSES
+    is_paid = paid > 0 and paid >= total
+    is_past_due = (
+        is_collectible
+        and period.due_date is not None
+        and period.due_date < today
+        and total > 0
+        and not is_paid
+    )
+
+    if is_paid:
+        new_status = FinancialStatus.PAID
+    elif is_past_due:
+        new_status = FinancialStatus.OVERDUE
+    elif paid > 0:
         new_status = FinancialStatus.PARTIALLY_PAID
     else:
-        new_status = FinancialStatus.PAID
+        new_status = FinancialStatus.OPEN
 
     if period.financial_status != new_status:
         period.financial_status = new_status
         period.save(update_fields=["financial_status"])
     return new_status
+
+
+def sync_overdue_financial_statuses(queryset=None, *, reference_date=None) -> int:
+    """Atualiza em lote os períodos cujo status financeiro ficou defasado em relação ao vencimento."""
+    today = reference_date or timezone.localdate()
+    base_qs = queryset if queryset is not None else MeasurementPeriod.objects.all()
+
+    stale_to_overdue = Q(
+        workflow_status__in=COLLECTIBLE_WORKFLOW_STATUSES,
+        due_date__lt=today,
+        financial_status__in=[FinancialStatus.OPEN, FinancialStatus.PARTIALLY_PAID],
+    )
+    stale_from_overdue = Q(financial_status=FinancialStatus.OVERDUE) & (
+        ~Q(workflow_status__in=COLLECTIBLE_WORKFLOW_STATUSES)
+        | Q(due_date__isnull=True)
+        | Q(due_date__gte=today)
+    )
+
+    candidate_ids = list(
+        base_qs.filter(stale_to_overdue | stale_from_overdue).values_list("id", flat=True)
+    )
+    updated_count = 0
+    for pid in candidate_ids:
+        before = MeasurementPeriod.objects.filter(pk=pid).values_list("financial_status", flat=True).first()
+        after = update_financial_status(pid, reference_date=today)
+        if before != after:
+            updated_count += 1
+    return updated_count

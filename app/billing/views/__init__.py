@@ -40,6 +40,7 @@ from billing.views.projects import (
     project_detail_view,
     project_list_view,
 )
+from billing.views.receivables import receivables_list_view
 from exports.services import (
     generate_sienge_master,
     generate_sienge_snapshot,
@@ -76,5 +77,6 @@ __all__ = [
     "project_export_sienge_master_view",
     "project_list_view",
     "rebuild_generated_additional_lines",
+    "receivables_list_view",
     "timezone",
 ]
