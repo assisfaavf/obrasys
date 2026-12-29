@@ -2,8 +2,10 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from api.views import (
+    BudgetItemSearchAPIView,
     BudgetItemViewSet,
     DailyWorkLogViewSet,
+    MaterialSearchAPIView,
     MeasurementPeriodViewSet,
     ProjectStageViewSet,
     ProjectViewSet,
@@ -19,5 +21,7 @@ router.register("measurement-periods", MeasurementPeriodViewSet, basename="measu
 router.register("daily-work-logs", DailyWorkLogViewSet, basename="dailyworklog")
 
 urlpatterns = [
+    path("search/budget-items/", BudgetItemSearchAPIView.as_view(), name="search-budget-items"),
+    path("search/materials/", MaterialSearchAPIView.as_view(), name="search-materials"),
     path("", include(router.urls)),
 ]

@@ -7,6 +7,9 @@
 
   function enableSearch(root) {
     for (const search of root.querySelectorAll("[data-material-query]")) {
+      const picker = search.closest("[data-material-picker]");
+      const select = picker ? picker.querySelector("select") : null;
+      if (select && select.dataset.asyncSearchUrl) continue;
       search.hidden = false;
     }
   }

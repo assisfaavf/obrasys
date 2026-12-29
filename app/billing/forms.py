@@ -3,6 +3,7 @@ from decimal import Decimal
 from django import forms
 from django.forms import BaseFormSet, formset_factory
 from django.core.exceptions import ValidationError
+from django.urls import reverse_lazy
 from django.utils import timezone
 
 from billing.models import (
@@ -26,6 +27,26 @@ def _apply_measurement_item_select_attrs(field) -> None:
     if "measurement-item-select" not in classes:
         classes.append("measurement-item-select")
     field.widget.attrs["class"] = " ".join(classes)
+
+
+def _apply_budget_item_async_search_attrs(
+    field,
+    *,
+    project_id: int,
+    discipline_id: int | None = None,
+    is_supply: bool | None = None,
+    placeholder: str = "Buscar item por codigo EAP ou descricao...",
+) -> None:
+    attrs = {
+        "data-async-search-url": reverse_lazy("api:search-budget-items"),
+        "data-async-search-project": str(project_id),
+        "data-async-search-placeholder": placeholder,
+    }
+    if discipline_id is not None:
+        attrs["data-async-search-discipline"] = str(discipline_id)
+    if is_supply is not None:
+        attrs["data-async-search-is-supply"] = "true" if is_supply else "false"
+    field.widget.attrs.update(attrs)
 
 
 class MeasurementPeriodForm(forms.ModelForm):
@@ -92,6 +113,12 @@ class MeasurementLineForm(forms.ModelForm):
             .order_by("eap_code")
         )
         _apply_measurement_item_select_attrs(self.fields["item"])
+        _apply_budget_item_async_search_attrs(
+            self.fields["item"],
+            project_id=period.project_id,
+            is_supply=is_supply,
+            placeholder="Buscar insumo por EAP, disciplina ou descricao..." if is_supply else "Buscar item por codigo EAP ou descricao...",
+        )
         self.fields["location"].queryset = ProjectLocation.objects.filter(
             project=period.project, is_active=True
         ).order_by("order_index", "code")
@@ -193,6 +220,12 @@ class ContractedLineAddForm(forms.ModelForm):
             .order_by("eap_code")
         )
         _apply_measurement_item_select_attrs(self.fields["item"])
+        _apply_budget_item_async_search_attrs(
+            self.fields["item"],
+            project_id=period.project_id,
+            is_supply=self.supply_items,
+            placeholder="Buscar insumo por EAP, disciplina ou descricao..." if self.supply_items else "Buscar item por codigo EAP ou descricao...",
+        )
         self.fields["location"].queryset = ProjectLocation.objects.filter(
             project=period.project, is_active=True
         ).order_by("order_index", "code")
@@ -344,6 +377,11 @@ class BulkContractedLineItemForm(forms.Form):
         if item_choices is not None:
             self.fields["item"].choices = item_choices
         _apply_measurement_item_select_attrs(self.fields["item"])
+        _apply_budget_item_async_search_attrs(
+            self.fields["item"],
+            project_id=period.project_id,
+            is_supply=False,
+        )
 
     def clean(self):
         cleaned_data = super().clean()
@@ -498,6 +536,13 @@ class PredefinedEnvironmentMaterialForm(forms.ModelForm):
             .order_by("eap_code")
         )
         _apply_measurement_item_select_attrs(self.fields["item"])
+        _apply_budget_item_async_search_attrs(
+            self.fields["item"],
+            project_id=environment_discipline.environment.project_id,
+            discipline_id=environment_discipline.discipline_id,
+            is_supply=False,
+            placeholder="Buscar material da disciplina por EAP ou descricao...",
+        )
         self.fields["item"].label = "Material"
         self.fields["default_quantity"].label = "Quantidade padrao"
 

@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.urls import reverse_lazy
 from django.utils import timezone
 
 from catalog.models import Unit
@@ -133,6 +134,16 @@ class ManualItemForm(ReceiptMaterialForm):
     original_quantity = forms.DecimalField(
         label="Quantidade recebida", min_value=Decimal("0.0001"), max_digits=19, decimal_places=4,
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["material"].widget.attrs.update(
+            {
+                "data-async-search-url": reverse_lazy("api:search-materials"),
+                "data-async-search-location-source": "id_manual-destination",
+                "data-async-search-placeholder": "Buscar material por codigo, nome ou marca...",
+            }
+        )
 
 
 class BaseManualItemFormSet(forms.BaseFormSet):

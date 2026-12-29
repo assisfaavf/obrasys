@@ -1,16 +1,17 @@
 from datetime import date
 
-from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
+from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from billing.models import MeasurementLine, MeasurementPeriod, MeasurementSettlement
 from catalog.models import BudgetItem
 from core.models import Project, ProjectLocation, ProjectStage
-from core.permissions import filter_projects_for_user
+from core.permissions import ensure_project_access, filter_projects_for_user, user_allowed_project_ids
 from rdo.models import (
     DailyWorkActivityEntry,
     DailyWorkLog,
@@ -18,6 +19,7 @@ from rdo.models import (
     DailyWorkOccurrence,
     DailyWorkTeamEntry,
 )
+from stock.models import Material, StockLocation
 
 from api.serializers import (
     BudgetItemSerializer,
@@ -215,3 +217,197 @@ class DailyWorkLogViewSet(viewsets.ReadOnlyModelViewSet):
         if log_date is not None:
             queryset = queryset.filter(log_date=log_date)
         return queryset
+
+
+DEFAULT_SEARCH_PAGE_SIZE = 25
+MAX_SEARCH_PAGE_SIZE = 50
+
+
+def _parse_search_pagination(request) -> tuple[int, int]:
+    page = _parse_int_query_param(request, "page") or 1
+    page_size = _parse_int_query_param(request, "page_size") or DEFAULT_SEARCH_PAGE_SIZE
+    page_size = min(page_size, MAX_SEARCH_PAGE_SIZE)
+    return page, page_size
+
+
+def _search_tokens(raw_query: str | None) -> list[str]:
+    return [token for token in (raw_query or "").strip().split() if token]
+
+
+class BudgetItemSearchAPIView(APIView):
+    permission_classes = [HasRBACViewPermission]
+    required_view_permission = "catalog.view_budgetitem"
+
+    def get(self, request):
+        page, page_size = _parse_search_pagination(request)
+        project_id = _parse_int_query_param(request, "project")
+        discipline_id = _parse_int_query_param(request, "discipline")
+        is_supply = _parse_bool_query_param(request, "is_supply")
+        is_active = _parse_bool_query_param(request, "is_active")
+        if is_active is None:
+            is_active = True
+
+        if project_id is not None:
+            ensure_project_access(request.user, project_id)
+
+        queryset = filter_projects_for_user(
+            BudgetItem.objects.select_related("unit", "discipline").only(
+                "id",
+                "project_id",
+                "eap_code",
+                "description",
+                "is_supply",
+                "is_active",
+                "unit__code",
+                "discipline__name",
+            ),
+            request.user,
+            "project_id",
+        )
+        queryset = queryset.filter(is_active=is_active)
+
+        if project_id is not None:
+            queryset = queryset.filter(project_id=project_id)
+        if discipline_id is not None:
+            queryset = queryset.filter(discipline_id=discipline_id)
+        if is_supply is not None:
+            queryset = queryset.filter(is_supply=is_supply)
+            if is_supply:
+                queryset = queryset.filter(discipline__isnull=False)
+
+        for token in _search_tokens(request.query_params.get("q")):
+            queryset = queryset.filter(
+                Q(eap_code__icontains=token)
+                | Q(description__icontains=token)
+                | Q(discipline__name__icontains=token)
+                | Q(unit__code__icontains=token)
+            )
+
+        offset = (page - 1) * page_size
+        rows = list(queryset.order_by("eap_code", "id")[offset : offset + page_size + 1])
+        has_more = len(rows) > page_size
+        rows = rows[:page_size]
+
+        results = []
+        for item in rows:
+            unit_code = item.unit.code if item.unit_id else ""
+            discipline_name = item.discipline.name if item.discipline_id else ""
+            base_label = f"{item.eap_code} - {item.description} ({unit_code})" if unit_code else f"{item.eap_code} - {item.description}"
+            label = f"{discipline_name} · {base_label}" if (item.is_supply and discipline_name) else base_label
+            results.append(
+                {
+                    "id": item.id,
+                    "code": item.eap_code,
+                    "description": item.description,
+                    "unit_code": unit_code,
+                    "discipline_name": discipline_name,
+                    "is_supply": item.is_supply,
+                    "label": label,
+                }
+            )
+
+        return Response(
+            {
+                "results": results,
+                "page": page,
+                "page_size": page_size,
+                "has_more": has_more,
+            }
+        )
+
+
+class MaterialSearchAPIView(APIView):
+    permission_classes = [HasRBACViewPermission]
+    required_view_permission = "stock.view_material"
+
+    def get(self, request):
+        page, page_size = _parse_search_pagination(request)
+        location_id = _parse_int_query_param(request, "location")
+        project_id = _parse_int_query_param(request, "project")
+        is_supply = _parse_bool_query_param(request, "is_supply")
+        is_active = _parse_bool_query_param(request, "is_active")
+        if is_active is None:
+            is_active = True
+
+        queryset = Material.objects.select_related("unit").filter(is_active=is_active)
+
+        if location_id is not None:
+            location = (
+                StockLocation.objects.filter(pk=location_id, is_active=True)
+                .only("id", "project_id")
+                .first()
+            )
+            if location is None:
+                return Response(
+                    {
+                        "results": [],
+                        "page": page,
+                        "page_size": page_size,
+                        "has_more": False,
+                    }
+                )
+            if location.project_id is not None:
+                ensure_project_access(request.user, location.project_id)
+                queryset = queryset.filter(project_id=location.project_id)
+            else:
+                queryset = queryset.filter(project_id__isnull=True)
+        elif project_id is not None:
+            ensure_project_access(request.user, project_id)
+            queryset = queryset.filter(project_id=project_id)
+        else:
+            allowed_ids = user_allowed_project_ids(request.user)
+            if allowed_ids is not None:
+                queryset = queryset.filter(Q(project_id__isnull=True) | Q(project_id__in=allowed_ids))
+
+        if is_supply is not None:
+            queryset = queryset.filter(is_supply=is_supply)
+
+        tokens = _search_tokens(request.query_params.get("q"))
+        if tokens:
+            for token in tokens:
+                queryset = queryset.filter(
+                    Q(code__icontains=token)
+                    | Q(name__icontains=token)
+                    | Q(brand__icontains=token)
+                    | Q(category__icontains=token)
+                    | Q(item_type__icontains=token)
+                    | Q(aliases__alias__icontains=token)
+                    | Q(eap_references__eap_code__icontains=token)
+                )
+            queryset = queryset.distinct()
+
+        offset = (page - 1) * page_size
+        rows = list(queryset.order_by("name", "id")[offset : offset + page_size + 1])
+        has_more = len(rows) > page_size
+        rows = rows[:page_size]
+
+        results = []
+        for material in rows:
+            unit_code = material.unit.code if material.unit_id else ""
+            details = " · ".join(
+                filter(None, [unit_code, material.item_type, material.category, material.brand])
+            )
+            label = f"{material.code} - {material.name} ({details})" if details else f"{material.code} - {material.name}"
+            results.append(
+                {
+                    "id": material.id,
+                    "code": material.code,
+                    "name": material.name,
+                    "brand": material.brand,
+                    "category": material.category,
+                    "item_type": material.item_type,
+                    "unit_id": material.unit_id,
+                    "unit_code": unit_code,
+                    "is_supply": material.is_supply,
+                    "label": label,
+                }
+            )
+
+        return Response(
+            {
+                "results": results,
+                "page": page,
+                "page_size": page_size,
+                "has_more": has_more,
+            }
+        )

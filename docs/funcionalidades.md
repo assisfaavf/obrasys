@@ -61,6 +61,7 @@ Este documento registra as features implementadas no sistema e deve ser atualiza
 - Materiais removidos ou extras na aplicacao nao alteram o ambiente predefinido original.
 - Linhas de medicao com o mesmo item e local sao consolidadas; a referencia da aplicacao fica registrada nos historicos de adicoes.
 - Em medicoes `DRAFT`, e possivel **Importar materiais do RDO** selecionando um intervalo de datas: o sistema agrupa os apontamentos elegiveis por item da EAP e localizacao, exibe o saldo contratual disponivel (destacando excedentes e apontamentos pendentes de validacao no RDO), importa via consolidacao de linhas com integracao de estoque e registra rastreabilidade (`source_rdo_entry`) impedindo reimportacao duplicada.
+- Seletores de itens da EAP e materiais (medicao individual, lote, ambiente predefinido, RDO e recebimento sem nota) contam com busca assincrona paginada (`/api/search/budget-items/` e `/api/search/materials/`) com navegacao por teclado e fallback nativo.
 
 ## Carga Inicial de Materiais e Estoque
 
