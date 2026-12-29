@@ -29,12 +29,6 @@ def _text(value) -> str:
     return text
 
 
-def _date_text(value) -> str:
-    if not value:
-        return ""
-    return value.strftime("%d/%m/%Y")
-
-
 def _sheet(workbook, *names: str) -> Worksheet:
     normalized = {name.casefold(): name for name in workbook.sheetnames}
     for name in names:
@@ -52,11 +46,6 @@ def _write(ws: Worksheet, row: int, col: int, value) -> None:
                 cell = ws.cell(row=merged_range.min_row, column=merged_range.min_col)
                 break
     cell.value = escape_excel_formula(value)
-
-
-def _write_pair(ws: Worksheet, row: int, label: str, value) -> None:
-    _write(ws, row, 1, label)
-    _write(ws, row, 2, value)
 
 
 def _template_logo_bytes(template_path: Path) -> bytes | None:
@@ -225,13 +214,6 @@ def fill_work_order_sheet(workbook, project) -> None:
     _write(ws, 34, 4, getattr(work_order, "expected_end_date", None) or project.planned_end_date)
     _write(ws, 37, 2, getattr(work_order, "technical_manager_name", ""))
     _write(ws, 38, 2, getattr(project.client, "name", ""))
-
-
-def _weather_display(daily_log: DailyWorkLog, field_name: str) -> str:
-    value = getattr(daily_log, field_name)
-    if not value:
-        return ""
-    return dict(daily_log._meta.get_field(field_name).choices).get(value, value)
 
 
 def _weather_column(value: str) -> int | None:

@@ -456,39 +456,6 @@ def _write_table(
     return current_row + 1
 
 
-def _write_grouped_table_block(
-    ws: Worksheet,
-    row: int,
-    *,
-    title: str,
-    grouped_rows: OrderedDict,
-    show_groups: bool,
-    headers: list[str],
-    column_widths: list[float],
-    left_align_cols: set[int] | None = None,
-    number_formats: dict[int, str] | None = None,
-    empty_message: str,
-) -> int:
-    row = _write_block_title(ws, row, title)
-    has_rows = any(values for values in grouped_rows.values())
-    if not has_rows:
-        return _write_empty_message(ws, row, empty_message)
-
-    for group_name, values in grouped_rows.items():
-        if show_groups:
-            row = _write_block_title(ws, row, f"Disciplina: {group_name}")
-        row = _write_table(
-            ws,
-            row,
-            headers=headers,
-            rows=values,
-            column_widths=column_widths,
-            left_align_cols=left_align_cols,
-            number_formats=number_formats,
-        )
-    return row + 1
-
-
 def write_discipline_block(ws: Worksheet, discipline_name: str, grouped_data: dict, start_row: int) -> int:
     row = _write_block_title(ws, start_row, f"DISCIPLINA: {discipline_name}")
 

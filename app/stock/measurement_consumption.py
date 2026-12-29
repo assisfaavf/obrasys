@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import transaction
 
 from billing.models import WorkflowStatus
 from stock.models import (
@@ -11,9 +11,6 @@ from stock.models import (
     MeasurementStockConsumptionStatus,
     MeasurementStockConsumptionType,
     ProjectStockSettings,
-    PurchaseRequest,
-    PurchaseRequestItem,
-    PurchaseRequestStatus,
     StockBalance,
     StockIssueItem,
     StockLocation,
@@ -308,13 +305,6 @@ def reverse_measurement_material_consumption(
 
 
 @transaction.atomic
-def apply_measurement_stock_consumption(measurement, user=None) -> list[MeasurementStockConsumption]:
-    # Kept as an idempotent compatibility hook for finalization.
-    # Real consumption is synchronized while MeasurementMaterial is edited in DRAFT.
-    return []
-
-
-@transaction.atomic
 def reverse_measurement_stock_consumption(measurement, user=None) -> list[MeasurementStockConsumption]:
     materials = list(MeasurementMaterial.objects.select_for_update(of=("self",)).filter(measurement=measurement).order_by("id"))
     reversed_consumptions: list[MeasurementStockConsumption] = []
@@ -366,75 +356,3 @@ def validate_measurement_stock_availability(measurement) -> list[str]:
             f"(pendente {consumption.pending_quantity})."
         )
     return errors
-
-
-def check_low_stock_for_work(work) -> list[dict]:
-    alerts: list[dict] = []
-    balances = StockBalance.objects.select_related("material", "location").filter(
-        location__project=work,
-        location__location_type=StockLocationType.PROJECT,
-        minimum_quantity__gt=0,
-        quantity__lte=models.F("minimum_quantity"),
-    )
-    for balance in balances:
-        shortage = max(q_qty(balance.minimum_quantity - balance.quantity), Decimal("0"))
-        if shortage > 0:
-            alerts.append({"balance": balance, "material": balance.material, "quantity": shortage})
-    return alerts
-
-
-@transaction.atomic
-def generate_purchase_request_from_real_shortage(work, *, user=None) -> PurchaseRequest | None:
-    pending_consumptions = list(
-        MeasurementStockConsumption.objects.select_for_update(of=("self",))
-        .select_related("material", "measurement__project")
-        .filter(measurement__project=work, pending_quantity__gt=0)
-        .exclude(status__in=[MeasurementStockConsumptionStatus.REVERSED, MeasurementStockConsumptionStatus.CANCELLED])
-    )
-    low_stock_alerts = check_low_stock_for_work(work)
-    if not pending_consumptions and not low_stock_alerts:
-        return None
-
-    purchase_request = PurchaseRequest.objects.create(
-        project=work,
-        material_request=None,
-        status=PurchaseRequestStatus.GENERATED,
-        created_by=user,
-        note="Pedido gerado por falta real de estoque da medicao",
-    )
-    created_items = 0
-
-    for consumption in pending_consumptions:
-        if hasattr(consumption, "purchase_request_item"):
-            continue
-        PurchaseRequestItem.objects.create(
-            purchase_request=purchase_request,
-            measurement_stock_consumption=consumption,
-            material=consumption.material,
-            quantity=consumption.pending_quantity,
-            unit=consumption.material.unit,
-            note="Falta real por consumo de medicao",
-        )
-        created_items += 1
-
-    for alert in low_stock_alerts:
-        balance = alert["balance"]
-        if PurchaseRequestItem.objects.filter(stock_balance=balance).exists():
-            continue
-        PurchaseRequestItem.objects.create(
-            purchase_request=purchase_request,
-            stock_balance=balance,
-            material=balance.material,
-            quantity=alert["quantity"],
-            unit=balance.material.unit,
-            note="Reposicao de estoque minimo da obra",
-        )
-        created_items += 1
-
-    if created_items == 0:
-        purchase_request.delete()
-        return None
-
-    purchase_request.total_items = created_items
-    purchase_request.save(update_fields=["total_items", "updated_at"])
-    return purchase_request
