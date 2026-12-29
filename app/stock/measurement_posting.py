@@ -41,7 +41,7 @@ def _selection(line):
     if not matches:
         name_key = project_description_key(item.description if item else line.extra_description)
         if name_key:
-            matches = [material for material in material_query if project_description_key(material.name) == name_key]
+            matches = list(material_query.filter(description_key=name_key)[:2])
     if len(matches) != 1:
         return None, "", Decimal("0"), (
             "Há mais de um material correspondente." if matches else "Material sem vínculo no catálogo da obra."

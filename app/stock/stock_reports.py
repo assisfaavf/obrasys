@@ -1,7 +1,9 @@
 from datetime import datetime, time
 from decimal import Decimal
 
-from django.db.models import Q
+from django.core.paginator import Paginator
+from django.db.models import Count, Q, Sum
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone
 
@@ -146,7 +148,7 @@ def get_stock_matrix_report(filters: dict) -> dict:
     return {"locations": locations, "rows": rows}
 
 
-def get_stock_movements_report(filters: dict) -> dict:
+def _filtered_movements_queryset(filters: dict):
     raw_material = filters.get("material") or ""
     raw_location = filters.get("stock_location") or ""
     raw_user = filters.get("user") or ""
@@ -159,7 +161,7 @@ def get_stock_movements_report(filters: dict) -> dict:
         or (raw_location and location_id is None)
         or (raw_user and user_id is None)
     ):
-        return {"rows": [], "total_quantity": Decimal("0"), "count": 0}
+        return StockMovement.objects.none(), False
 
     movements = StockMovement.objects.select_related(
         "material__unit",
@@ -187,22 +189,52 @@ def get_stock_movements_report(filters: dict) -> dict:
     if date_to:
         movements = movements.filter(occurred_at__lte=timezone.make_aware(datetime.combine(date_to, time.max)))
 
-    rows = [_movement_row(movement) for movement in movements]
+    return movements, True
+
+
+def get_stock_movements_report(filters: dict, *, page=None, per_page: int | None = None) -> dict:
+    movements, is_valid = _filtered_movements_queryset(filters)
+    if not is_valid:
+        return {"rows": [], "total_quantity": Decimal("0"), "count": 0, "page_obj": None}
+
+    agg = movements.aggregate(
+        total_count=Count("id"),
+        total_quantity=Coalesce(Sum("quantity"), Decimal("0")),
+    )
+    total_count = agg["total_count"] or 0
+    total_quantity = agg["total_quantity"] or Decimal("0")
+
+    page_obj = None
+    if per_page and per_page > 0:
+        paginator = Paginator(movements, per_page)
+        page_obj = paginator.get_page(page or 1)
+        page_items = page_obj.object_list
+    else:
+        page_items = movements
+
+    rows = [_movement_row(movement) for movement in page_items]
     return {
         "rows": rows,
-        "total_quantity": sum((row["quantity"] for row in rows), Decimal("0")),
-        "count": len(rows),
+        "total_quantity": total_quantity,
+        "count": total_count,
+        "page_obj": page_obj,
     }
 
 
 def get_stock_summary_report(filters: dict) -> dict:
-    movements = get_stock_movements_report(filters)
+    movements, is_valid = _filtered_movements_queryset(filters)
+    if is_valid:
+        movement_count = movements.count()
+        latest_movements = [_movement_row(movement) for movement in movements[:10]]
+    else:
+        movement_count = 0
+        latest_movements = []
     return {
         "total_materials": Material.objects.filter(is_active=True).count(),
         "total_locations": StockLocation.objects.filter(is_active=True).count(),
         "positive_balance_items": StockBalance.objects.filter(quantity__gt=0).count(),
-        "movement_count": movements["count"],
-        "latest_movements": movements["rows"][:10],
+        "movement_count": movement_count,
+        "latest_movements": latest_movements,
     }
 
 

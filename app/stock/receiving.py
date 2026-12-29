@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -9,7 +10,7 @@ from defusedxml.ElementTree import fromstring
 from defusedxml.common import DefusedXmlException
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from stock.material_matching import description_key, identification_unit
@@ -157,45 +158,188 @@ def description_reference_ids(description, unit, materials):
     return confirmed, references
 
 
-def suggest_material(receipt, item, *, destination=None, materials=None):
-    eligible = destination_materials(destination or receipt.destination)
-    if receipt.supplier_document and item.supplier_code:
-        historical = confirmed_receipt_items(eligible).filter(
-            receipt__supplier_document=receipt.supplier_document,
-            supplier_code=item.supplier_code,
-        ).values_list("material_id", flat=True).distinct()
-        references = MaterialSupplierReference.objects.filter(
-            supplier_document=receipt.supplier_document, supplier_code=item.supplier_code, material__in=eligible,
-        ).values_list("material_id", flat=True).distinct()
-        matches = set(historical[:2]) | set(references[:2])
-        if matches:
-            return eligible.filter(pk=next(iter(matches))).first() if len(matches) == 1 else None
+def _material_match_signature(material):
+    brand = _description_tokens(material.brand)
+    brand_words = frozenset(word for word in brand if word.isalpha())
+    target = [token for token in _description_tokens(material.name) if token not in brand_words]
+    target_sizes = [token for token in target if token[0].isdigit()]
+    return brand_words, target_sizes, sorted(target)
 
-    confirmed, references = description_reference_ids(item.description, item.original_unit, eligible)
-    matches = confirmed | references
-    if matches:
-        return eligible.get(pk=next(iter(matches))) if len(matches) == 1 else None
 
-    description = normalize_description(item.description)
-    for supplier in (receipt.source, ""):
-        aliases = MaterialAlias.objects.filter(
-            supplier__iexact=supplier, normalized_alias=description, material__in=eligible,
-        ).order_by().values_list("material_id", flat=True).distinct()
-        matches = list(aliases[:2])
-        if matches:
-            return Material.objects.get(pk=matches[0]) if len(matches) == 1 else None
+def suggest_materials_for_items(receipt, items, *, destination=None, materials=None) -> dict[int, Material]:
+    items = list(items)
+    if not items:
+        return {}
 
+    target_destination = destination or receipt.destination
+    eligible = destination_materials(target_destination)
     if materials is None:
-        materials = eligible.only("id", "name", "brand")
-    source_tokens = _description_tokens(item.description)
-    matches = [
-        material for material in materials
-        if normalize_description(material.name) == description and _description_tokens(material.name) == source_tokens
-    ]
-    if matches:
-        return matches[0] if len(matches) == 1 else None
-    matches = [material for material in materials if _equivalent_description(source_tokens, material)]
-    return matches[0] if len(matches) == 1 else None
+        materials_list = list(eligible.only("id", "name", "brand"))
+    else:
+        materials_list = list(materials)
+    if not materials_list:
+        return {}
+
+    materials_by_id = {material.pk: material for material in materials_list}
+    eligible_ids = list(materials_by_id.keys())
+
+    # 1. Preload supplier_code history & supplier references in bulk (at most 2 queries)
+    supplier_hist_map: dict[str, set[int]] = defaultdict(set)
+    supplier_ref_map: dict[str, set[int]] = defaultdict(set)
+    supplier_codes = {item.supplier_code for item in items if item.supplier_code}
+    if receipt.supplier_document and supplier_codes:
+        for supplier_code, material_id in (
+            confirmed_receipt_items(eligible_ids)
+            .filter(receipt__supplier_document=receipt.supplier_document, supplier_code__in=supplier_codes)
+            .values_list("supplier_code", "material_id")
+            .distinct()
+        ):
+            supplier_hist_map[supplier_code].add(material_id)
+        for supplier_code, material_id in (
+            MaterialSupplierReference.objects.filter(
+                supplier_document=receipt.supplier_document,
+                supplier_code__in=supplier_codes,
+                material_id__in=eligible_ids,
+            )
+            .values_list("supplier_code", "material_id")
+            .distinct()
+        ):
+            supplier_ref_map[supplier_code].add(material_id)
+
+    # 2. Preload description-key history & EAP references in bulk (at most 2 queries)
+    desc_hist_map: dict[tuple[str, str], set[int]] = defaultdict(set)
+    desc_ref_map: dict[tuple[str, str], set[int]] = defaultdict(set)
+    item_desc_keys = {}
+    for item in items:
+        key = getattr(item, "match_description_key", "") or description_key(item.description)
+        item_desc_keys[id(item)] = key
+    unique_desc_keys = {key for key in item_desc_keys.values() if key}
+    if unique_desc_keys:
+        for key, original_unit, material_id in (
+            confirmed_receipt_items(eligible_ids)
+            .filter(match_description_key__in=unique_desc_keys)
+            .values_list("match_description_key", "original_unit", "material_id")
+            .distinct()
+        ):
+            desc_hist_map[(key, identification_unit(original_unit))].add(material_id)
+        for key, source_unit, material_id in (
+            MaterialEapReference.objects.filter(
+                description_key__in=unique_desc_keys,
+                material_id__in=eligible_ids,
+            )
+            .values_list("description_key", "source_unit", "material_id")
+            .distinct()
+        ):
+            desc_ref_map[(key, identification_unit(source_unit))].add(material_id)
+
+    # 3. Preload aliases in bulk (at most 1 query)
+    item_norm_descs = {id(item): normalize_description(item.description) for item in items}
+    unique_norm_descs = {desc for desc in item_norm_descs.values() if desc}
+    alias_map: dict[tuple[str, str], set[int]] = defaultdict(set)
+    source_cf = (receipt.source or "").casefold()
+    if unique_norm_descs:
+        supplier_filter = Q(supplier="")
+        if receipt.source:
+            supplier_filter |= Q(supplier__iexact=receipt.source)
+        for supplier, norm_alias, material_id in (
+            MaterialAlias.objects.filter(
+                supplier_filter,
+                normalized_alias__in=unique_norm_descs,
+                material_id__in=eligible_ids,
+            )
+            .values_list("supplier", "normalized_alias", "material_id")
+            .distinct()
+        ):
+            alias_map[(supplier.casefold(), norm_alias)].add(material_id)
+
+    # 4. Lazily built in-memory indexes for exact & equivalent name fallback
+    exact_name_map: dict[tuple[str, tuple[str, ...]], list[Material]] | None = None
+    equiv_index: list[tuple[Material, frozenset[str], list[str], list[str]]] | None = None
+
+    suggestions: dict[int, Material] = {}
+    for item in items:
+        item_key = item.pk if item.pk is not None else id(item)
+
+        # Priority 1: supplier document + supplier code
+        if receipt.supplier_document and item.supplier_code:
+            matches = supplier_hist_map.get(item.supplier_code, set()) | supplier_ref_map.get(item.supplier_code, set())
+            if matches:
+                if len(matches) == 1:
+                    matched = materials_by_id.get(next(iter(matches)))
+                    if matched is not None:
+                        suggestions[item_key] = matched
+                continue
+
+        # Priority 2: description key + identification unit
+        key = item_desc_keys[id(item)]
+        if key:
+            unit = identification_unit(item.original_unit)
+            matches = desc_hist_map.get((key, unit), set()) | desc_ref_map.get((key, unit), set())
+            if matches:
+                if len(matches) == 1:
+                    matched = materials_by_id.get(next(iter(matches)))
+                    if matched is not None:
+                        suggestions[item_key] = matched
+                continue
+
+        # Priority 3: MaterialAlias (supplier-specific, then generic)
+        norm_desc = item_norm_descs[id(item)]
+        alias_resolved = False
+        supplier_order = (source_cf, "") if source_cf else ("",)
+        for supplier_key in supplier_order:
+            matches = alias_map.get((supplier_key, norm_desc))
+            if matches:
+                if len(matches) == 1:
+                    matched = materials_by_id.get(next(iter(matches)))
+                    if matched is not None:
+                        suggestions[item_key] = matched
+                alias_resolved = True
+                break
+        if alias_resolved:
+            continue
+
+        # Priority 4: exact normalized name & tokens
+        if exact_name_map is None:
+            exact_name_map = defaultdict(list)
+            for material in materials_list:
+                exact_name_map[(normalize_description(material.name), _description_tokens(material.name))].append(material)
+
+        source_tokens = _description_tokens(item.description)
+        exact_matches = exact_name_map.get((norm_desc, source_tokens))
+        if exact_matches:
+            if len(exact_matches) == 1:
+                suggestions[item_key] = exact_matches[0]
+            continue
+
+        # Priority 5: equivalent description ignoring brand words
+        if equiv_index is None:
+            equiv_index = [(material, *_material_match_signature(material)) for material in materials_list]
+
+        equiv_matches = []
+        for material, brand_words, target_sizes, sorted_target in equiv_index:
+            source = [token for token in source_tokens if token not in brand_words]
+            if not source:
+                continue
+            source_sizes = [token for token in source if token[0].isdigit()]
+            if source_sizes == target_sizes and sorted(source) == sorted_target:
+                equiv_matches.append(material)
+                if len(equiv_matches) > 1:
+                    break
+        if len(equiv_matches) == 1:
+            suggestions[item_key] = equiv_matches[0]
+
+    return suggestions
+
+
+def suggest_material(receipt, item, *, destination=None, materials=None):
+    suggestions = suggest_materials_for_items(
+        receipt,
+        [item],
+        destination=destination,
+        materials=materials,
+    )
+    item_key = item.pk if item.pk is not None else id(item)
+    return suggestions.get(item_key)
 
 
 @transaction.atomic
@@ -212,8 +356,9 @@ def create_receipt(*, data, lines, user):
         eligible = destination_materials(receipt.destination)
         if receipt.access_key:
             materials = list(eligible.only("id", "name", "brand"))
+            suggestions = suggest_materials_for_items(receipt, items, materials=materials)
             for item in items:
-                item.material = suggest_material(receipt, item, materials=materials)
+                item.material = suggestions.get(id(item))
         else:
             selected = {item.material_id for item in items if item.material_id}
             if selected != set(eligible.filter(pk__in=selected).values_list("pk", flat=True)):

@@ -81,10 +81,30 @@ class ReceiptMaterialForm(forms.Form):
     new_material_category = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["category"], max_length=120, required=False)
     new_material_brand = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["brand"], max_length=120, required=False)
 
-    def __init__(self, *args, destination=None, can_add_material=False, **kwargs):
+    def __init__(
+        self,
+        *args,
+        destination=None,
+        can_add_material=False,
+        material_queryset=None,
+        material_choices=None,
+        unit_queryset=None,
+        unit_choices=None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.can_add_material = can_add_material
-        self.fields["material"].queryset = destination_materials(destination).select_related("unit").order_by("name", "pk")
+        self.fields["material"].queryset = (
+            material_queryset
+            if material_queryset is not None
+            else destination_materials(destination).select_related("unit").order_by("name", "pk")
+        )
+        if material_choices is not None:
+            self.fields["material"].choices = material_choices
+        if unit_queryset is not None:
+            self.fields["new_material_unit"].queryset = unit_queryset
+        if unit_choices is not None:
+            self.fields["new_material_unit"].choices = unit_choices
         if not can_add_material:
             for name, field in self.fields.items():
                 if name.startswith("new_material_"):
@@ -144,7 +164,7 @@ class ReceiptReviewForm(ReceiptMaterialForm):
     reason = forms.CharField(label="Motivo do ajuste", required=False, max_length=255)
 
     def __init__(self, *args, item, suggested_material_id=None, conversions=None, historical_conversions=None,
-                 item_destinations=None, split_destinations=False, **kwargs):
+                 item_destinations=None, item_destination_choices=None, split_destinations=False, **kwargs):
         initial = {"material": suggested_material_id}
         if item.new_material_unit_id and kwargs.get("can_add_material"):
             initial.update(new_material_name=item.description, new_material_unit=item.new_material_unit_id)
@@ -156,6 +176,8 @@ class ReceiptReviewForm(ReceiptMaterialForm):
             self.fields.pop("item_destination")
         else:
             self.fields["item_destination"].queryset = item_destinations
+            if item_destination_choices is not None:
+                self.fields["item_destination"].choices = item_destination_choices
             self.fields["item_destination"].disabled = self.is_bound and not split_destinations
         self.item = item
         self.source_unit = normalize_description(item.original_unit)
