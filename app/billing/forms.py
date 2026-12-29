@@ -68,8 +68,8 @@ class MeasurementPeriodForm(forms.ModelForm):
         model = MeasurementPeriod
         fields = ["ref_month", "start_date", "end_date", "notes"]
         widgets = {
-            "start_date": forms.DateInput(attrs={"type": "date"}),
-            "end_date": forms.DateInput(attrs={"type": "date"}),
+            "start_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "end_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
@@ -199,7 +199,7 @@ class ContractedLineAddForm(forms.ModelForm):
     application_date = forms.DateField(
         required=False,
         label="Data de aplicacao",
-        widget=forms.DateInput(attrs={"type": "date"}),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
     use_today = forms.BooleanField(required=False, label="Hoje")
     use_additional_materials = forms.BooleanField(required=False, label="Usar materiais adicionais")
@@ -300,7 +300,7 @@ class BulkContractedLineCommonForm(forms.Form):
     application_date = forms.DateField(
         required=False,
         label="Data de aplicacao",
-        widget=forms.DateInput(attrs={"type": "date"}),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
     use_today = forms.BooleanField(required=False, label="Hoje")
     application_reference = forms.CharField(
@@ -577,7 +577,7 @@ class EnvironmentMaterialApplicationForm(forms.Form):
     application_date = forms.DateField(
         required=False,
         label="Data de aplicacao",
-        widget=forms.DateInput(attrs={"type": "date"}),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
     use_today = forms.BooleanField(required=False, label="Hoje")
     note = forms.CharField(
@@ -755,7 +755,7 @@ class MeasurementLineHistoryEditForm(forms.ModelForm):
         model = MeasurementLineHistory
         fields = ["quantity_added", "application_date", "application_reference", "note"]
         widgets = {
-            "application_date": forms.DateInput(attrs={"type": "date"}),
+            "application_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "note": forms.Textarea(attrs={"rows": 2}),
         }
 
@@ -795,7 +795,7 @@ class SettlementForm(forms.ModelForm):
         model = MeasurementSettlement
         fields = ["event_date", "amount", "method", "reference", "notes"]
         widgets = {
-            "event_date": forms.DateInput(attrs={"type": "date"}),
+            "event_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 2}),
         }
 
