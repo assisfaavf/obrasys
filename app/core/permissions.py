@@ -65,7 +65,7 @@ def rbac_required(perms=(), *, any_of=()):
     required_any = _normalize_perms(any_of)
 
     def decorator(view_func):
-        @staff_member_required
+        @staff_member_required(login_url="login")
         @wraps(view_func)
         def _wrapped(request, *args, **kwargs):
             user = request.user

@@ -23,7 +23,7 @@ from stock.models import MeasurementStockPosting, ProjectStockSettings, StockIss
 from stock.project_routes import stock_url
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 def issues_view(request, project_id=None):
     project = get_object_or_404(Project, pk=project_id) if project_id is not None else None
@@ -54,7 +54,7 @@ def issues_view(request, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def issue_create_view(request, location_id, project_id=None):
@@ -99,7 +99,7 @@ def issue_create_view(request, location_id, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def issue_detail_view(request, issue_id, project_id=None):
@@ -191,7 +191,7 @@ def issue_detail_view(request, issue_id, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required(("stock.add_stockmovement", "billing.change_measurementperiod"), raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def measurement_issues_view(request, measurement_id, project_id=None):

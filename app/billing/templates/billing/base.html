@@ -27,10 +27,27 @@
         <a href="{% url 'stock:reports_home' %}"{% if request.resolver_match.url_name == 'reports_home' %} aria-current="page"{% endif %}>Estoque</a>
         <a href="{% url 'admin:index' %}">Administra&ccedil;&atilde;o</a>
       </nav>
-      {% if request.user.is_active and request.user.is_staff %}
-        <span class="account">{{ request.user.get_username }}</span>
+      {% if request.user.is_authenticated %}
+        <div class="account-controls">
+          <span class="account">
+            <strong>{{ request.user.get_username }}</strong>
+            {% if request.user.is_superuser %}
+              <span class="account-role">Admin</span>
+            {% else %}
+              {% with role=request.user.groups.first %}
+                {% if role %}
+                  <span class="account-role">{{ role.name }}</span>
+                {% endif %}
+              {% endwith %}
+            {% endif %}
+          </span>
+          <form method="post" action="{% url 'logout' %}" class="logout-form">
+            {% csrf_token %}
+            <button type="submit" class="button logout-button">Sair</button>
+          </form>
+        </div>
       {% else %}
-        <a class="button primary" href="{% url 'admin:login' %}?next={% url 'billing:home' %}">Entrar</a>
+        <a class="button primary" href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Entrar</a>
       {% endif %}
     </div>
   </header>

@@ -294,3 +294,38 @@ class RbacAndProjectPermissionsTests(TestCase):
                 export_type=ExportType.RDO_XLSX,
             ).latest("id")
             self.assertEqual(rdo_export.created_by, self.engineer_user)
+
+    def test_obrasys_login_and_logout_flow_with_header_controls(self):
+        # Visitante anônimo em rota protegida é redirecionado para /login/
+        protected_url = reverse("billing:project_list")
+        anon_resp = self.client.get(protected_url)
+        self.assertRedirects(anon_resp, f"{reverse('login')}?next={protected_url}")
+
+        # Tela de login renderiza formulário e botão Entrar
+        login_page = self.client.get(reverse("login"))
+        self.assertEqual(login_page.status_code, 200)
+        self.assertContains(login_page, "Acessar o Obrasys")
+        self.assertContains(login_page, 'name="username"')
+        self.assertContains(login_page, 'name="password"')
+
+        # Login via POST redireciona para next e exibe nome, perfil e botão Sair no cabeçalho
+        login_resp = self.client.post(
+            reverse("login"),
+            {
+                "username": self.engineer_user.username,
+                "password": "secret",
+                "next": protected_url,
+            },
+            follow=True,
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        self.assertContains(login_resp, self.engineer_user.username)
+        self.assertContains(login_resp, ROLE_ENGINEER)
+        self.assertContains(login_resp, f'action="{reverse("logout")}"')
+        self.assertContains(login_resp, ">Sair<")
+
+        # Logout via POST encerra a sessão e redireciona para /login/
+        logout_resp = self.client.post(reverse("logout"))
+        self.assertRedirects(logout_resp, reverse("login"))
+        after_logout = self.client.get(protected_url)
+        self.assertRedirects(after_logout, f"{reverse('login')}?next={protected_url}")

@@ -30,7 +30,7 @@ from stock.receiving_forms import (
 )
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def receipts_view(request, project_id=None):
@@ -123,7 +123,7 @@ def _suggested_ids(receipt, items, destination, materials):
     return suggestions
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_GET
 def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=None):
@@ -156,7 +156,7 @@ def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=No
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def receipt_review_view(request, receipt_id, project_id=None):
@@ -268,7 +268,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_GET
 def receipt_xml_view(request, receipt_id, project_id=None):
