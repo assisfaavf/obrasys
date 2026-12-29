@@ -5,7 +5,19 @@ import unicodedata
 
 DESCRIPTION_PARTS = re.compile(r'[0-9]+(?:[.,/][0-9]+)*|[^\W\d_]+|["″+°]')
 MANUFACTURER_SUFFIX = re.compile(r"[,;\s]+FAB\s*\.", re.IGNORECASE)
-UNIT_ALIASES = {"pc": "un", "pec": "un", "und": "un", "ud": "un", "mt": "m", "brs": "vr", "vara": "vr"}
+UNIT_ALIASES = {
+    "pc": "un",
+    "pec": "un",
+    "und": "un",
+    "ud": "un",
+    "mt": "m",
+    "brs": "vr",
+    "vara": "vr",
+    "lt": "l",
+    "pa": "par",
+    "m2": "m²",
+    "m3": "m³",
+}
 LENGTH_VARIANT = re.compile(r"\b(curt|long)(?:[oa]s?)?\b", re.IGNORECASE)
 
 

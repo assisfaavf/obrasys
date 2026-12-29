@@ -13,6 +13,8 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from catalog.units import canonical_unit_code
+from stock.material_classifier import infer_material_attributes
 from stock.material_matching import description_key, identification_unit
 from stock.models import (
     Material, MaterialAlias, MaterialEapReference, MaterialSupplierReference, MaterialUnitConversion, StockLocation, StockMovementType,
@@ -255,6 +257,7 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
     # 4. Lazily built in-memory indexes for exact & equivalent name fallback
     exact_name_map: dict[tuple[str, tuple[str, ...]], list[Material]] | None = None
     equiv_index: list[tuple[Material, frozenset[str], list[str], list[str]]] | None = None
+    known_brands = tuple({material.brand for material in materials_list if getattr(material, "brand", "")})
 
     suggestions: dict[int, Material] = {}
     for item in items:
@@ -311,7 +314,7 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
                 suggestions[item_key] = exact_matches[0]
             continue
 
-        # Priority 5: equivalent description ignoring brand words
+        # Priority 5: equivalent description ignoring brand words (with brand/type tie-breaker)
         if equiv_index is None:
             equiv_index = [(material, *_material_match_signature(material)) for material in materials_list]
 
@@ -323,12 +326,55 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
             source_sizes = [token for token in source if token[0].isdigit()]
             if source_sizes == target_sizes and sorted(source) == sorted_target:
                 equiv_matches.append(material)
-                if len(equiv_matches) > 1:
-                    break
+        if len(equiv_matches) > 1:
+            inferred = infer_material_attributes(
+                item.description,
+                raw_unit=item.original_unit,
+                known_brands=known_brands,
+            )
+            if inferred["brand"]:
+                brand_cf = inferred["brand"].casefold()
+                by_brand = [m for m in equiv_matches if (getattr(m, "brand", "") or "").strip().casefold() == brand_cf]
+                if len(by_brand) == 1:
+                    equiv_matches = by_brand
+            if len(equiv_matches) > 1 and inferred["item_type"]:
+                type_cf = inferred["item_type"].casefold()
+                by_type = [m for m in equiv_matches if (getattr(m, "item_type", "") or "").strip().casefold() == type_cf]
+                if len(by_type) == 1:
+                    equiv_matches = by_type
         if len(equiv_matches) == 1:
             suggestions[item_key] = equiv_matches[0]
 
     return suggestions
+
+
+def infer_new_material_suggestions(items, *, units, known_brands=()) -> dict[int, dict[str, str]]:
+    units_by_canonical = {}
+    for unit in units:
+        units_by_canonical.setdefault(canonical_unit_code(unit.code).casefold(), unit)
+        units_by_canonical.setdefault(unit.code.casefold(), unit)
+
+    result: dict[int, dict[str, str]] = {}
+    for item in items:
+        inferred = infer_material_attributes(
+            item.description,
+            raw_unit=item.original_unit,
+            known_brands=known_brands,
+        )
+        unit_obj = None
+        if inferred["unit_code"]:
+            unit_obj = units_by_canonical.get(inferred["unit_code"].casefold())
+        summary_parts = [p for p in (inferred["item_type"], inferred["category"], inferred["brand"]) if p]
+        result[item.pk] = {
+            "name": inferred["name"],
+            "unit_id": str(unit_obj.pk) if unit_obj else "",
+            "unit_code": unit_obj.code if unit_obj else inferred["unit_code"],
+            "item_type": inferred["item_type"],
+            "category": inferred["category"],
+            "brand": inferred["brand"],
+            "summary": " · ".join(summary_parts),
+        }
+    return result
 
 
 def suggest_material(receipt, item, *, destination=None, materials=None):

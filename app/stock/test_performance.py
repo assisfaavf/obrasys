@@ -9,7 +9,9 @@ from django.urls import reverse
 
 from billing.models import MeasurementLine, MeasurementLineKind, MeasurementPeriod
 from catalog.models import BudgetItem, Unit
+from catalog.units import canonical_unit_code, default_unit_name, default_unit_order
 from core.models import Client, Project
+from stock.material_classifier import infer_material_attributes
 from stock.material_matching import description_key, project_description_key
 from stock.measurement_posting import _selection
 from stock.models import (
@@ -308,3 +310,102 @@ class StockPerformanceRegressionTests(TestCase):
         self.assertEqual(reason, "")
         sql_blob = "\n".join(q["sql"] for q in ctx.captured_queries)
         self.assertIn("description_key", sql_blob)
+
+    def test_unit_si_standardization_and_common_first_ordering(self):
+        self.assertEqual(canonical_unit_code("MT"), "m")
+        self.assertEqual(canonical_unit_code("PC"), "un")
+        self.assertEqual(canonical_unit_code("M2"), "m²")
+        self.assertEqual(canonical_unit_code("LT"), "L")
+        self.assertEqual(canonical_unit_code("VARA"), "vr")
+        self.assertEqual(canonical_unit_code("PA"), "par")
+        self.assertEqual(default_unit_name("kg"), "Quilograma")
+        self.assertEqual(default_unit_name("L"), "Litro")
+
+        unit_gl = Unit.objects.create(code="gl", name="Galão")
+        unit_kg = Unit.objects.create(code="kg", name="Quilograma")
+        unit_vr = Unit.objects.create(code="vr", name="Vara")
+        ordered_codes = list(Unit.objects.values_list("code", flat=True))
+        # un (10), m (20), vr (30), kg (40), gl (90) — most common first, not alphabetical!
+        self.assertEqual(ordered_codes, ["un", "m", "vr", "kg", "gl"])
+        self.assertLess(default_unit_order("un"), default_unit_order("m"))
+        self.assertLess(unit_vr.display_order, unit_kg.display_order)
+        self.assertLess(unit_kg.display_order, unit_gl.display_order)
+
+    def test_material_classifier_infers_attributes_and_disambiguates_nfe_by_brand(self):
+        inferred_cable = infer_material_attributes(
+            "CABO FLEXIVEL 2,5MM PRETO FAB. COBRECOM",
+            raw_unit="MT",
+        )
+        self.assertEqual(inferred_cable["unit_code"], "m")
+        self.assertEqual(inferred_cable["item_type"], "Cabo")
+        self.assertEqual(inferred_cable["category"], "Elétrica")
+        self.assertEqual(inferred_cable["brand"], "COBRECOM")
+
+        inferred_pipe = infer_material_attributes(
+            "Tubo PVC Esgoto 100mm Tigre",
+            raw_unit="VARA",
+        )
+        self.assertEqual(inferred_pipe["unit_code"], "vr")
+        self.assertEqual(inferred_pipe["item_type"], "Tubo")
+        self.assertEqual(inferred_pipe["category"], "PVC")
+        self.assertEqual(inferred_pipe["brand"], "TIGRE")
+
+        # Disambiguate two equivalent materials by brand
+        mat_tigre = Material.objects.create(
+            code="TUB-T", name="Tubo PVC 50mm", brand="TIGRE", item_type="Tubo", unit=self.unit_un, project=self.project,
+        )
+        Material.objects.create(
+            code="TUB-A", name="Tubo PVC 50mm", brand="AMANCO", item_type="Tubo", unit=self.unit_un, project=self.project,
+        )
+        receipt, _ = create_receipt(
+            data={
+                "access_key": "8" * 44,
+                "invoice_number": "8801",
+                "source": "Fornecedor Teste",
+                "supplier_document": "12345678000199",
+                "issued_on": date(2026, 6, 1),
+                "received_on": date(2026, 6, 2),
+                "destination": self.warehouse,
+            },
+            lines=[
+                {
+                    "number": 1,
+                    "supplier_code": "X-1",
+                    "description": "PVC TUBO 50MM TIGRE",
+                    "original_unit": "UN",
+                    "original_quantity": Decimal("12.0000"),
+                }
+            ],
+            user=self.user,
+        )
+        self.assertEqual(receipt.items.get().material, mat_tigre)
+
+        # Review page renders placeholder quantity, factor toggle, hidden reason, and inferred data attributes
+        review_resp = self.client.get(reverse("stock:project_receipt_review", args=[self.project.pk, receipt.pk]))
+        self.assertEqual(review_resp.status_code, 200)
+        self.assertContains(review_resp, 'placeholder="12"')
+        self.assertContains(review_resp, "data-factor-toggle")
+        self.assertContains(review_resp, "data-factor-group hidden")
+        self.assertContains(review_resp, "data-reason-group hidden")
+        self.assertContains(review_resp, 'data-inferred-item-type="Tubo"')
+        self.assertContains(review_resp, 'data-inferred-brand="TIGRE"')
+
+    def test_movements_report_hides_44_digit_nfe_key_in_display_but_keeps_db_audit(self):
+        material = Material.objects.create(
+            code="MOV-NOTE-1", name="Disjuntor Teste", unit=self.unit_un, project=self.project,
+        )
+        access_key = "23260511223344000188550010000222001000022200"
+        movement = register_stock_movement(
+            material=material,
+            location=self.warehouse,
+            movement_type=StockMovementType.PURCHASE_IN,
+            quantity=Decimal("5.000"),
+            note=f"NF-e 22200, chave {access_key}, item 1 | Distribuidora QA",
+            created_by=self.user,
+        )
+        self.assertIn(access_key, movement.note)
+
+        resp = self.client.get(reverse("stock:report_movements"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "NF-e 22200, item 1 | Distribuidora QA")
+        self.assertNotContains(resp, access_key)

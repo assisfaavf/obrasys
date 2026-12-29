@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from catalog.models import Unit
+from stock.material_matching import identification_unit
 from stock.models import Material, StockLocation
 from stock.purchase_import import normalize_description
 from stock.receiving import MAX_XML_BYTES, NEW_MATERIAL_ATTRIBUTES, destination_materials, parse_invoice, resolve_quantity
@@ -75,7 +76,7 @@ class ManualReceiptForm(ReceiptForm):
 class ReceiptMaterialForm(forms.Form):
     material = material_field()
     new_material_name = forms.CharField(label="Descricao do novo material", max_length=255, required=False)
-    new_material_unit = forms.ModelChoiceField(queryset=Unit.objects.order_by("code"),
+    new_material_unit = forms.ModelChoiceField(queryset=Unit.objects.order_by("display_order", "code"),
                                                label="Unidade de estoque", required=False)
     new_material_item_type = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["item_type"], max_length=120, required=False)
     new_material_category = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["category"], max_length=120, required=False)
@@ -164,7 +165,8 @@ class ReceiptReviewForm(ReceiptMaterialForm):
     reason = forms.CharField(label="Motivo do ajuste", required=False, max_length=255)
 
     def __init__(self, *args, item, suggested_material_id=None, conversions=None, historical_conversions=None,
-                 item_destinations=None, item_destination_choices=None, split_destinations=False, **kwargs):
+                 item_destinations=None, item_destination_choices=None, split_destinations=False,
+                 inferred_new_material=None, **kwargs):
         initial = {"material": suggested_material_id}
         if item.new_material_unit_id and kwargs.get("can_add_material"):
             initial.update(new_material_name=item.description, new_material_unit=item.new_material_unit_id)
@@ -180,7 +182,11 @@ class ReceiptReviewForm(ReceiptMaterialForm):
                 self.fields["item_destination"].choices = item_destination_choices
             self.fields["item_destination"].disabled = self.is_bound and not split_destinations
         self.item = item
+        self.inferred_new_material = inferred_new_material or {}
         self.source_unit = normalize_description(item.original_unit)
+        self.source_unit_id = identification_unit(item.original_unit)
+        qty_placeholder = f"{item.original_quantity.normalize():f}"
+        self.fields["quantity"].widget.attrs.setdefault("placeholder", qty_placeholder)
         selected = self["material"].value()
         self.conversion = (conversions or {}).get(str(selected), {}).get(self.source_unit)
         if not self.conversion:

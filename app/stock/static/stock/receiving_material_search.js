@@ -52,7 +52,84 @@
     filterPicker(picker);
   }
 
-  function showConversion(picker, conversions, historical) {
+  function parseDecimalValue(raw) {
+    if (raw === null || raw === undefined) return NaN;
+    const text = String(raw).trim().replace(",", ".");
+    if (!text) return NaN;
+    return Number(text);
+  }
+
+  function syncAdjustmentFields(row, materialUnits) {
+    if (!row || !row.dataset.receiptItem) return;
+    const factorToggle = row.querySelector("[data-factor-toggle]");
+    const factorGroup = row.querySelector("[data-factor-group]");
+    const factorInput = factorGroup ? factorGroup.querySelector("input[name$='-factor']") : null;
+    const qtyInput = row.querySelector("input[name$='-quantity']");
+    const reasonGroup = row.querySelector("[data-reason-group]");
+    const reasonInput = reasonGroup ? reasonGroup.querySelector("input[name$='-reason']") : null;
+
+    if (factorToggle && factorGroup) {
+      factorGroup.hidden = !factorToggle.checked;
+      if (!factorToggle.checked && factorInput && factorInput.value) {
+        factorInput.value = "";
+      }
+    }
+
+    if (!reasonGroup) return;
+    const hasReasonText = Boolean(reasonInput && reasonInput.value.trim());
+    const hasReasonError = Boolean(reasonGroup.querySelector(".errorlist"));
+    const origQty = parseDecimalValue(row.dataset.originalQuantity);
+    const typedQty = qtyInput ? parseDecimalValue(qtyInput.value) : NaN;
+    const qtyDiverges = Number.isFinite(typedQty) && Number.isFinite(origQty) && Math.abs(typedQty - origQty) > 1e-9;
+    const factorFilled = Boolean(factorToggle && factorToggle.checked && factorInput && factorInput.value.trim());
+
+    const select = row.querySelector("[data-material-picker] select");
+    const token = row.querySelector("[data-conversion-token]");
+    const sourceUnitId = row.dataset.sourceUnitId || "";
+    const selectedMaterialUnit = select && select.value && materialUnits ? (materialUnits[select.value] || "") : "";
+    const unitDiffersWithoutRule = Boolean(
+      selectedMaterialUnit && sourceUnitId && selectedMaterialUnit !== sourceUnitId && !(token && token.value),
+    );
+
+    reasonGroup.hidden = !(qtyDiverges || factorFilled || unitDiffersWithoutRule || hasReasonText || hasReasonError);
+  }
+
+  function applyInferredNewMaterial(details) {
+    if (!details || !details.open) return;
+    const nameInput = details.querySelector("input[name$='-new_material_name']");
+    const unitSelect = details.querySelector("select[name$='-new_material_unit']");
+    const typeInput = details.querySelector("input[name$='-new_material_item_type']");
+    const catInput = details.querySelector("input[name$='-new_material_category']");
+    const brandInput = details.querySelector("input[name$='-new_material_brand']");
+    const anyFilled = [nameInput, unitSelect, typeInput, catInput, brandInput].some((el) => el && el.value);
+    if (anyFilled) return;
+
+    const inferredName = details.dataset.inferredName || "";
+    const inferredUnit = details.dataset.inferredUnit || "";
+    const inferredType = details.dataset.inferredItemType || "";
+    const inferredCat = details.dataset.inferredCategory || "";
+    const inferredBrand = details.dataset.inferredBrand || "";
+    if (!inferredName && !inferredUnit && !inferredType && !inferredCat && !inferredBrand) return;
+
+    if (nameInput && inferredName) nameInput.value = inferredName;
+    if (unitSelect && inferredUnit) unitSelect.value = inferredUnit;
+    if (typeInput && inferredType) typeInput.value = inferredType;
+    if (catInput && inferredCat) catInput.value = inferredCat;
+    if (brandInput && inferredBrand) brandInput.value = inferredBrand;
+
+    const row = details.closest("fieldset");
+    const picker = row ? row.querySelector("[data-material-picker]") : null;
+    if (picker) {
+      const select = picker.querySelector("select");
+      if (select && select.value) {
+        select.value = "";
+        filterPicker(picker);
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+  }
+
+  function showConversion(picker, conversions, historical, materialUnits) {
     const row = picker.closest("fieldset");
     const token = row.querySelector("[data-conversion-token]");
     if (!token) return;
@@ -62,28 +139,44 @@
     token.value = rule?.token ?? "";
     description.textContent = rule?.description ?? "";
     description.hidden = !rule;
+    syncAdjustmentFields(row, materialUnits);
   }
 
-  const emptyCatalog = { materials: [], suggestions: {}, conversions: {}, historical_conversions: {} };
+  const emptyCatalog = { materials: [], material_units: {}, suggestions: {}, conversions: {}, historical_conversions: {} };
 
   for (const form of document.querySelectorAll("[data-receipt-catalog]")) {
     const destination = document.getElementById(form.dataset.destinationId);
     const status = form.querySelector("[data-catalog-status]");
     const renderedConversions = document.getElementById("receipt-conversions");
     const renderedHistory = document.getElementById("receipt-historical-conversions");
+    const renderedUnits = document.getElementById("receipt-material-units");
     let conversions = renderedConversions ? JSON.parse(renderedConversions.textContent) : {};
     let historical = renderedHistory ? JSON.parse(renderedHistory.textContent) : {};
+    let materialUnits = renderedUnits ? JSON.parse(renderedUnits.textContent) : {};
     let catalog = destination.value ? null : emptyCatalog;
     let requestNumber = 0;
 
     for (const picker of form.querySelectorAll("[data-material-picker]")) {
-      showConversion(picker, conversions, historical);
+      showConversion(picker, conversions, historical, materialUnits);
+    }
+    for (const row of form.querySelectorAll("fieldset[data-receipt-item]")) {
+      syncAdjustmentFields(row, materialUnits);
     }
     form.addEventListener("change", (event) => {
       if (event.target.matches("[data-material-picker] select")) {
-        showConversion(event.target.closest("[data-material-picker]"), conversions, historical);
+        showConversion(event.target.closest("[data-material-picker]"), conversions, historical, materialUnits);
+      } else if (event.target.matches("[data-factor-toggle], input[name$='-quantity'], input[name$='-factor']")) {
+        syncAdjustmentFields(event.target.closest("fieldset"), materialUnits);
       }
     });
+    form.addEventListener("input", (event) => {
+      if (event.target.matches("input[name$='-quantity'], input[name$='-factor'], input[name$='-reason']")) {
+        syncAdjustmentFields(event.target.closest("fieldset"), materialUnits);
+      }
+    });
+    for (const details of form.querySelectorAll("details[data-new-material]")) {
+      details.addEventListener("toggle", () => applyInferredNewMaterial(details));
+    }
 
     form.addEventListener("stock:materials-added", (event) => {
       enableSearch(event.target);
@@ -101,12 +194,13 @@
       catalog = emptyCatalog;
       conversions = emptyCatalog.conversions;
       historical = emptyCatalog.historical_conversions;
+      materialUnits = emptyCatalog.material_units;
       for (const picker of form.querySelectorAll("[data-material-picker]")) {
         const select = picker.querySelector("select");
         previous.set(picker, select.value);
         picker.querySelector("[data-material-query]").value = "";
         fillPicker(picker, catalog, "");
-        showConversion(picker, conversions, historical);
+        showConversion(picker, conversions, historical, materialUnits);
       }
       status.textContent = value ? "Carregando materiais do destino..." : "";
       if (!value) return;
@@ -119,9 +213,10 @@
         catalog = loaded;
         conversions = catalog.conversions;
         historical = catalog.historical_conversions;
+        materialUnits = catalog.material_units || {};
         for (const picker of form.querySelectorAll("[data-material-picker]")) {
           fillPicker(picker, catalog, previous.get(picker));
-          showConversion(picker, conversions, historical);
+          showConversion(picker, conversions, historical, materialUnits);
         }
         status.textContent = catalog.materials.length ? "" : "Nenhum material cadastrado para este destino.";
       } catch {

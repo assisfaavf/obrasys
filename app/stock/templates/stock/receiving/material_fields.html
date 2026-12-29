@@ -1,8 +1,21 @@
 {{ material_form.non_field_errors }}
 {{ material_form.material.as_field_group }}
 {% if material_form.can_add_material %}
-  <details data-new-material{% if material_form.new_material_name.value or material_form.new_material_unit.value or material_form.errors %} open{% endif %}>
-    <summary>Cadastrar novo material no destino</summary>
+  <details data-new-material
+    {% if material_form.inferred_new_material %}
+      data-inferred-name="{{ material_form.inferred_new_material.name }}"
+      data-inferred-unit="{{ material_form.inferred_new_material.unit_id }}"
+      data-inferred-item-type="{{ material_form.inferred_new_material.item_type }}"
+      data-inferred-category="{{ material_form.inferred_new_material.category }}"
+      data-inferred-brand="{{ material_form.inferred_new_material.brand }}"
+    {% endif %}
+    {% if material_form.new_material_name.value or material_form.new_material_unit.value or material_form.errors %} open{% endif %}>
+    <summary>
+      Cadastrar novo material no destino
+      {% if material_form.inferred_new_material.summary %}
+        <small class="muted">({{ material_form.inferred_new_material.summary }})</small>
+      {% endif %}
+    </summary>
     <p>Use esta op&ccedil;&atilde;o quando o material n&atilde;o existir no destino. O cadastro ser&aacute; feito na confirma&ccedil;&atilde;o.</p>
     {{ material_form.new_material_name.as_field_group }}
     {{ material_form.new_material_unit.as_field_group }}

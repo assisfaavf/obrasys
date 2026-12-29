@@ -11,6 +11,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from catalog.models import Unit
 from core.models import Project
+from stock.material_matching import identification_unit
 from stock.models import StockLocation, StockReceipt
 from stock.project_routes import stock_url
 from stock.receipt_conversion_history import historical_choices
@@ -19,6 +20,7 @@ from stock.receiving import (
     conversion_choices,
     create_receipt,
     destination_materials,
+    infer_new_material_suggestions,
     suggest_materials_for_items,
 )
 from stock.receiving_forms import (
@@ -140,6 +142,7 @@ def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=No
             historical_conversions = historical_choices(receipt, items, materials)
     return JsonResponse({
         "materials": [{"id": material.pk, "label": label(material)} for material in materials],
+        "material_units": {str(material.pk): identification_unit(material.unit.code) for material in materials},
         "suggestions": suggestions,
         "conversions": conversions,
         "historical_conversions": historical_conversions,
@@ -162,6 +165,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
     forms = []
     conversions = {}
     historical_conversions = {}
+    material_units = {}
     destination_form = None
     if not receipt.confirmed_at:
         data = request.POST if request.method == "POST" else None
@@ -179,14 +183,22 @@ def receipt_review_view(request, receipt_id, project_id=None):
             destination = destination_form.cleaned_data.get("destination")
         material_queryset = destination_materials(destination).select_related("unit").order_by("name", "pk")
         eligible_materials = list(material_queryset)
+        material_units = {str(mat.pk): identification_unit(mat.unit.code) for mat in eligible_materials}
         label_fn = material_field().label_from_instance
         material_choices = [("", "---------")] + [(mat.pk, label_fn(mat)) for mat in eligible_materials]
-        unit_queryset = Unit.objects.order_by("code")
-        unit_choices = [("", "---------")] + [(unit.pk, str(unit)) for unit in unit_queryset]
+        unit_queryset = Unit.objects.order_by("display_order", "code")
+        units_list = list(unit_queryset)
+        unit_choices = [("", "---------")] + [(unit.pk, str(unit)) for unit in units_list]
         item_destination_choices = (
             [("", "Usar almoxarifado padrão")] + [(loc.pk, str(loc)) for loc in item_destinations]
             if item_destinations is not None
             else None
+        )
+        known_brands = tuple({mat.brand for mat in eligible_materials if mat.brand})
+        inferred_new_materials = infer_new_material_suggestions(
+            items,
+            units=units_list,
+            known_brands=known_brands,
         )
 
         suggestions = {}
@@ -216,6 +228,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
                 item_destinations=item_destinations,
                 item_destination_choices=item_destination_choices,
                 split_destinations=split_destinations,
+                inferred_new_material=inferred_new_materials.get(item.pk),
                 can_add_material=can_add_material,
             ))
         if request.method == "POST" and all([form.is_valid() for form in forms]) and destination_valid:
@@ -237,6 +250,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
         "multiple_destinations": multiple_destinations,
         "conversions": conversions,
         "historical_conversions": historical_conversions,
+        "material_units": material_units,
         "project_id": project_id,
         "receipts_url": stock_url(project_id, "receipts"),
         "xml_url": stock_url(project_id, "receipt_xml", receipt.pk),

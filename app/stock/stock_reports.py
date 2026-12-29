@@ -1,5 +1,6 @@
 from datetime import datetime, time
 from decimal import Decimal
+import re
 
 from django.core.paginator import Paginator
 from django.db.models import Count, Q, Sum
@@ -8,6 +9,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from stock.models import Material, StockBalance, StockLocation, StockMovement
+
+NFE_ACCESS_KEY_NOTE_RE = re.compile(r",?\s*chave\s+[0-9]{44}", re.IGNORECASE)
+
+
+def _format_movement_note_display(note: str) -> str:
+    cleaned = NFE_ACCESS_KEY_NOTE_RE.sub("", note or "")
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned
 
 
 def truthy(value) -> bool:
@@ -297,6 +306,7 @@ def _movement_row(movement: StockMovement) -> dict:
         "balance_after": movement.balance_after,
         "created_by": movement.created_by,
         "note": movement.note,
+        "note_display": _format_movement_note_display(movement.note),
         "movement_admin_url": _admin_url("stock_stockmovement_change", movement.id),
         "material_admin_url": _admin_url("stock_material_change", movement.material_id),
         "location_admin_url": _admin_url("stock_stocklocation_change", movement.location_id),

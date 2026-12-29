@@ -659,7 +659,7 @@ class ExtraLineForm(forms.ModelForm):
     def __init__(self, *args, period: MeasurementPeriod, **kwargs):
         super().__init__(*args, **kwargs)
         self.period = period
-        self.fields["extra_unit"].queryset = Unit.objects.order_by("code")
+        self.fields["extra_unit"].queryset = Unit.objects.order_by("display_order", "code")
         self.fields["location"].queryset = ProjectLocation.objects.filter(
             project=period.project, is_active=True
         ).order_by("order_index", "code")
