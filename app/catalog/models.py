@@ -4,12 +4,22 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
+from catalog.units import default_unit_order
 from catalog.utils import strip_manufacturer_hint
 
 
 class Unit(models.Model):
     code = models.CharField(max_length=20, unique=True)
     name = models.CharField(max_length=80)
+    display_order = models.PositiveSmallIntegerField(default=200)
+
+    class Meta:
+        ordering = ["display_order", "code"]
+
+    def save(self, *args, **kwargs):
+        if self.display_order == 200 and self.code:
+            self.display_order = default_unit_order(self.code)
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"

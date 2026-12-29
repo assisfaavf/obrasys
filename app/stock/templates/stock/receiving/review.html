@@ -52,16 +52,20 @@
       </table>
     </div>
   {% else %}
-    <p>Com a quantidade e o fator em branco, o sistema usa a conversão exibida quando houver um fator, ou mantém a quantidade na mesma unidade.
-       Para substituir a regra ou converter manualmente, preencha a quantidade final ou o fator e justifique.</p>
+    <p>A quantidade identificada no XML aparece como refer&ecirc;ncia no campo &ldquo;Quantidade conferida&rdquo;. Deixe em branco se estiver igual ou preencha apenas em caso de diverg&ecirc;ncia.</p>
     {{ conversions|json_script:"receipt-conversions" }}
     {{ historical_conversions|json_script:"receipt-historical-conversions" }}
+    {{ material_units|json_script:"receipt-material-units" }}
     <form method="post" data-receipt-catalog="{{ catalog_url }}" data-destination-id="id_destination">
       {% csrf_token %}
       {{ destination_form.as_p }}
       <p data-catalog-status role="status"></p>
       {% for form in forms %}
-        <fieldset class="card" data-receipt-item="{{ form.item.pk }}" data-source-unit="{{ form.source_unit }}">
+        <fieldset class="card"
+          data-receipt-item="{{ form.item.pk }}"
+          data-source-unit="{{ form.source_unit }}"
+          data-source-unit-id="{{ form.source_unit_id }}"
+          data-original-quantity="{{ form.item.original_quantity.normalize }}">
           <legend>Item {{ form.item.number }}: {{ form.item.description }}</legend>
           <p>{{ form.item.original_quantity|quantity_for_unit:form.item.original_unit }} {{ form.item.original_unit }}
             {% if form.item.supplier_code %} · C&oacute;digo do fornecedor: {{ form.item.supplier_code }}{% endif %}
@@ -75,14 +79,24 @@
           <p data-conversion-description aria-live="polite"{% if not form.conversion %} hidden{% endif %}>
             {{ form.conversion.description }}
           </p>
-          {{ form.quantity.as_field_group }}
-          {{ form.factor.as_field_group }}
-          {{ form.reason.as_field_group }}
+          <div data-quantity-group>{{ form.quantity.as_field_group }}</div>
+          <p>
+            <label>
+              <input type="checkbox" data-factor-toggle{% if form.factor.value or form.factor.errors %} checked{% endif %}>
+              Necessita aplicar fator de convers&atilde;o?
+            </label>
+          </p>
+          <div data-factor-group{% if not form.factor.value and not form.factor.errors %} hidden{% endif %}>
+            {{ form.factor.as_field_group }}
+          </div>
+          <div data-reason-group{% if not form.reason.value and not form.reason.errors and not form.quantity.value and not form.factor.value %} hidden{% endif %}>
+            {{ form.reason.as_field_group }}
+          </div>
         </fieldset>
       {% endfor %}
       <button type="submit" class="button primary">Confirmar e atualizar estoque</button>
     </form>
-    <script src="{% static 'stock/receiving_material_search.js' %}" defer></script>
+    <script src="{% static 'stock/receiving_material_search.js' %}?v=2" defer></script>
     {% if destination_form.split_destinations %}
       <script src="{% static 'stock/receipt_item_destinations.js' %}" defer></script>
     {% endif %}

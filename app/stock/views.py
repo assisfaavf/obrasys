@@ -16,7 +16,6 @@ from stock.stock_reports import (
 def stock_reports_home_view(request):
     context = {
         "summary": get_stock_summary_report(_filters(request)),
-        **_filter_options(),
     }
     return render(request, "stock/reports/home.html", context)
 
@@ -54,12 +53,22 @@ def stock_matrix_report_view(request):
     return render(request, "stock/reports/matrix.html", context)
 
 
+MOVEMENTS_PER_PAGE = 100
+
+
 @staff_member_required
 def stock_movements_report_view(request):
     filters = _filters(request)
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
     context = {
         "filters": filters,
-        "report": get_stock_movements_report(filters),
+        "report": get_stock_movements_report(
+            filters,
+            page=request.GET.get("page"),
+            per_page=MOVEMENTS_PER_PAGE,
+        ),
+        "pagination_query": query_params.urlencode(),
         **_filter_options(include_users=True),
     }
     return render(request, "stock/reports/movements.html", context)

@@ -13,6 +13,20 @@
   {% include "stock/reports/_filters.html" with show_location=True show_material=True show_movement_filters=True %}
 
   {% include "stock/reports/_movements_table.html" with rows=report.rows %}
+  {% if report.page_obj and report.page_obj.paginator.num_pages > 1 %}
+    <div class="actions" style="margin: 12px 0; align-items: center;">
+      {% if report.page_obj.has_previous %}
+        <a href="?{% if pagination_query %}{{ pagination_query }}&{% endif %}page={{ report.page_obj.previous_page_number }}">Anterior</a>
+      {% endif %}
+      <span class="muted">
+        Pagina {{ report.page_obj.number }} de {{ report.page_obj.paginator.num_pages }}
+        (exibindo {{ report.rows|length }} de {{ report.count }})
+      </span>
+      {% if report.page_obj.has_next %}
+        <a href="?{% if pagination_query %}{{ pagination_query }}&{% endif %}page={{ report.page_obj.next_page_number }}">Proxima</a>
+      {% endif %}
+    </div>
+  {% endif %}
   <p><strong>Movimentacoes filtradas:</strong> {{ report.count }}</p>
   <p><strong>Quantidade total filtrada:</strong> {{ report.total_quantity }}</p>
 {% endblock %}

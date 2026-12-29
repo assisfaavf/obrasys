@@ -143,6 +143,7 @@ class Material(models.Model):
         "core.Project", on_delete=models.PROTECT, related_name="stock_materials", null=True, blank=True,
     )
     name = models.CharField(max_length=255)
+    description_key = models.CharField(max_length=64, blank=True, default="", db_index=True, editable=False)
     category = models.CharField(max_length=120, blank=True, default="")
     subcategory = models.CharField(max_length=120, blank=True, default="")
     item_type = models.CharField(max_length=120, blank=True, default="")
@@ -156,6 +157,18 @@ class Material(models.Model):
 
     class Meta:
         ordering = ["code"]
+
+    def save(self, *args, **kwargs):
+        from stock.material_matching import project_description_key
+
+        self.description_key = project_description_key(self.name or "")
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            fields_set = set(update_fields)
+            if "name" in fields_set:
+                fields_set.add("description_key")
+                kwargs["update_fields"] = list(fields_set)
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"

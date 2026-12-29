@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from catalog.models import Unit
+from stock.material_matching import identification_unit
 from stock.models import Material, StockLocation
 from stock.purchase_import import normalize_description
 from stock.receiving import MAX_XML_BYTES, NEW_MATERIAL_ATTRIBUTES, destination_materials, parse_invoice, resolve_quantity
@@ -75,16 +76,36 @@ class ManualReceiptForm(ReceiptForm):
 class ReceiptMaterialForm(forms.Form):
     material = material_field()
     new_material_name = forms.CharField(label="Descricao do novo material", max_length=255, required=False)
-    new_material_unit = forms.ModelChoiceField(queryset=Unit.objects.order_by("code"),
+    new_material_unit = forms.ModelChoiceField(queryset=Unit.objects.order_by("display_order", "code"),
                                                label="Unidade de estoque", required=False)
     new_material_item_type = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["item_type"], max_length=120, required=False)
     new_material_category = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["category"], max_length=120, required=False)
     new_material_brand = forms.CharField(label=NEW_MATERIAL_ATTRIBUTES["brand"], max_length=120, required=False)
 
-    def __init__(self, *args, destination=None, can_add_material=False, **kwargs):
+    def __init__(
+        self,
+        *args,
+        destination=None,
+        can_add_material=False,
+        material_queryset=None,
+        material_choices=None,
+        unit_queryset=None,
+        unit_choices=None,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.can_add_material = can_add_material
-        self.fields["material"].queryset = destination_materials(destination).select_related("unit").order_by("name", "pk")
+        self.fields["material"].queryset = (
+            material_queryset
+            if material_queryset is not None
+            else destination_materials(destination).select_related("unit").order_by("name", "pk")
+        )
+        if material_choices is not None:
+            self.fields["material"].choices = material_choices
+        if unit_queryset is not None:
+            self.fields["new_material_unit"].queryset = unit_queryset
+        if unit_choices is not None:
+            self.fields["new_material_unit"].choices = unit_choices
         if not can_add_material:
             for name, field in self.fields.items():
                 if name.startswith("new_material_"):
@@ -144,11 +165,24 @@ class ReceiptReviewForm(ReceiptMaterialForm):
     reason = forms.CharField(label="Motivo do ajuste", required=False, max_length=255)
 
     def __init__(self, *args, item, suggested_material_id=None, conversions=None, historical_conversions=None,
-                 item_destinations=None, split_destinations=False, **kwargs):
+                 item_destinations=None, item_destination_choices=None, split_destinations=False,
+                 inferred_new_material=None, **kwargs):
         initial = {"material": suggested_material_id}
+        inferred = inferred_new_material or {}
         if item.new_material_unit_id and kwargs.get("can_add_material"):
             initial.update(new_material_name=item.description, new_material_unit=item.new_material_unit_id)
             initial.update({f"new_material_{key}": value for key, value in item.new_material_attributes.items()})
+        elif not suggested_material_id and kwargs.get("can_add_material") and inferred:
+            if inferred.get("name"):
+                initial["new_material_name"] = inferred["name"]
+            if inferred.get("unit_id"):
+                initial["new_material_unit"] = inferred["unit_id"]
+            if inferred.get("item_type"):
+                initial["new_material_item_type"] = inferred["item_type"]
+            if inferred.get("category"):
+                initial["new_material_category"] = inferred["category"]
+            if inferred.get("brand"):
+                initial["new_material_brand"] = inferred["brand"]
         super().__init__(
             *args, prefix=f"item-{item.pk}", initial=initial, **kwargs,
         )
@@ -156,9 +190,15 @@ class ReceiptReviewForm(ReceiptMaterialForm):
             self.fields.pop("item_destination")
         else:
             self.fields["item_destination"].queryset = item_destinations
+            if item_destination_choices is not None:
+                self.fields["item_destination"].choices = item_destination_choices
             self.fields["item_destination"].disabled = self.is_bound and not split_destinations
         self.item = item
+        self.inferred_new_material = inferred_new_material or {}
         self.source_unit = normalize_description(item.original_unit)
+        self.source_unit_id = identification_unit(item.original_unit)
+        qty_placeholder = f"{item.original_quantity.normalize():f}"
+        self.fields["quantity"].widget.attrs.setdefault("placeholder", qty_placeholder)
         selected = self["material"].value()
         self.conversion = (conversions or {}).get(str(selected), {}).get(self.source_unit)
         if not self.conversion:
