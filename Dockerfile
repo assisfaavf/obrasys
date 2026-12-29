@@ -16,9 +16,11 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY app/requirements.txt /app/requirements.txt
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --upgrade pip && pip install --no-cache-dir -r requirements.txt
 
 COPY app/ /app/
 COPY assets/ /assets/
 
-CMD ["bash", "-lc", "until python manage.py migrate --noinput; do echo 'Aguardando banco...'; sleep 2; done; python manage.py runserver 0.0.0.0:8000"]
+EXPOSE 8000
+
+CMD ["bash", "-lc", "attempts=0; until python manage.py migrate --noinput; do attempts=$((attempts + 1)); if [ \"$attempts\" -ge 30 ]; then echo 'Falha ao conectar/migrar banco apos 30 tentativas.'; exit 1; fi; echo 'Aguardando banco...'; sleep 2; done; python manage.py collectstatic --noinput; exec gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers ${GUNICORN_WORKERS:-3} --timeout ${GUNICORN_TIMEOUT:-120} --access-logfile - --error-logfile -"]

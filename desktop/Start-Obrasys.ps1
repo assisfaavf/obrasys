@@ -1,10 +1,15 @@
-param([switch]$CheckOnly)
+param(
+    [switch]$CheckOnly,
+    [switch]$SkipBackup,
+    [int]$BackupRetention = 7
+)
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $url = 'http://127.0.0.1:8000'
 $logDirectory = Join-Path $env:LOCALAPPDATA 'Obrasys'
 $log = Join-Path $logDirectory 'inicio.log'
+$backupDirectory = Join-Path $project 'backups\local'
 $mutex = New-Object System.Threading.Mutex($false, 'Local\ObrasysLauncher')
 $ownsMutex = $false
 $locationPushed = $false
@@ -18,9 +23,69 @@ function Invoke-Docker {
     return $LASTEXITCODE
 }
 
+function Find-DockerDesktop {
+    $candidates = @(
+        (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Docker\Docker\Docker Desktop.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Docker\Docker Desktop.exe')
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    return ($candidates | Select-Object -First 1)
+}
+
+function Invoke-AutoBackup {
+    param(
+        [string[]]$ComposeArgs,
+        [string]$TargetDir,
+        [int]$KeepCount = 7
+    )
+    try {
+        New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+        $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+        $dumpPath = Join-Path $TargetDir "obrasys_${timestamp}.dump"
+        $tempDump = "${dumpPath}.tmp"
+
+        $ErrorActionPreference = 'Continue'
+        $dumpCmd = 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+        & $docker @('compose') @ComposeArgs @('exec', '-T', 'db', 'sh', '-c', $dumpCmd) > $tempDump 2>> $log
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $tempDump) -and (Get-Item -LiteralPath $tempDump).Length -gt 0) {
+            Move-Item -LiteralPath $tempDump -Destination $dumpPath -Force
+            Add-Content -LiteralPath $log -Value "Backup automatico criado: $dumpPath"
+            $oldBackups = Get-ChildItem -LiteralPath $TargetDir -Filter 'obrasys_*.dump' |
+                Sort-Object LastWriteTime -Descending |
+                Select-Object -Skip $KeepCount
+            foreach ($old in $oldBackups) {
+                Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue
+            }
+        } else {
+            Remove-Item -LiteralPath $tempDump -Force -ErrorAction SilentlyContinue
+            Add-Content -LiteralPath $log -Value 'Aviso: backup automatico ignorado (banco indisponivel ou vazio).'
+        }
+    } catch {
+        Add-Content -LiteralPath $log -Value "Aviso ao gerar backup automatico: $($_.Exception.Message)"
+    }
+}
+
+function Open-ObrasysBrowser {
+    param([string]$TargetUrl)
+    $appBrowsers = @(
+        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+        (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
+        (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe')
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+
+    $preferred = $appBrowsers | Select-Object -First 1
+    if ($preferred) {
+        Start-Process -FilePath $preferred -ArgumentList "--app=$TargetUrl/"
+        return
+    }
+    # Fallback para o navegador padrao do Windows
+    Start-Process -FilePath "$TargetUrl/"
+}
+
 try {
     try { $ownsMutex = $mutex.WaitOne(0) }
-    catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
+    catch [System.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { return }
 
     New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
@@ -34,8 +99,8 @@ try {
 
     $docker = (Get-Command docker.exe).Source
     if ((Invoke-Docker @('info', '--format', '{{.ServerVersion}}')) -ne 0) {
-        $dockerDesktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-        if (-not (Test-Path -LiteralPath $dockerDesktop)) { throw 'Docker Desktop nao encontrado.' }
+        $dockerDesktop = Find-DockerDesktop
+        if (-not $dockerDesktop) { throw 'Docker Desktop nao encontrado.' }
         if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) {
             Start-Process -FilePath $dockerDesktop -WindowStyle Hidden
         }
@@ -64,17 +129,15 @@ try {
         Start-Sleep -Seconds 2
     }
 
+    if (-not $SkipBackup) {
+        Invoke-AutoBackup -ComposeArgs $composeArgs -TargetDir $backupDirectory -KeepCount $BackupRetention
+    }
+
     if ($CheckOnly) {
         Write-Output "Obrasys disponivel em $url"
         return
     }
-    $edge = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) |
-        Where-Object { $_ } |
-        ForEach-Object { Join-Path $_ 'Microsoft\Edge\Application\msedge.exe' } |
-        Where-Object { Test-Path -LiteralPath $_ } |
-        Select-Object -First 1
-    if (-not $edge) { throw 'Microsoft Edge nao encontrado.' }
-    Start-Process -FilePath $edge -ArgumentList "--app=$url/"
+    Open-ObrasysBrowser -TargetUrl $url
 } catch {
     if ($CheckOnly) { throw }
     Add-Type -AssemblyName System.Windows.Forms
