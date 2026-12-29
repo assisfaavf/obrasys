@@ -11,6 +11,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from catalog.models import Unit
 from core.models import Project
+from core.permissions import ensure_project_access, filter_projects_for_user
 from stock.material_matching import identification_unit
 from stock.models import StockLocation, StockReceipt
 from stock.project_routes import stock_url
@@ -29,11 +30,13 @@ from stock.receiving_forms import (
 )
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def receipts_view(request, project_id=None):
     project = get_object_or_404(Project, pk=project_id) if project_id is not None else None
+    if project is not None:
+        ensure_project_access(request.user, project)
     action = request.POST.get("action")
     invoice = InvoiceReceiptForm(
         request.POST if action == "invoice" else None,
@@ -90,6 +93,8 @@ def receipts_view(request, project_id=None):
     )
     if project:
         receipts = receipts.filter(destination__project=project)
+    else:
+        receipts = filter_projects_for_user(receipts, request.user, "destination__project_id")
     return render(request, "stock/receiving/index.html", {
         "invoice": invoice, "manual": manual, "items": items, "receipts": receipts[:20],
         "project": project, "catalog_url": stock_url(project_id, "receipt_catalog", 0),
@@ -118,7 +123,7 @@ def _suggested_ids(receipt, items, destination, materials):
     return suggestions
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_GET
 def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=None):
@@ -128,6 +133,8 @@ def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=No
         locations = locations.filter(project_id=project_id)
         receipts = receipts.filter(destination__project_id=project_id)
     destination = get_object_or_404(locations, pk=destination_id)
+    if destination.project_id:
+        ensure_project_access(request.user, destination.project_id)
     materials = list(destination_materials(destination).select_related("unit").order_by("name", "pk"))
     label = material_field().label_from_instance
     suggestions = {}
@@ -149,7 +156,7 @@ def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=No
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def receipt_review_view(request, receipt_id, project_id=None):
@@ -159,6 +166,8 @@ def receipt_review_view(request, receipt_id, project_id=None):
     if project_id is not None:
         receipts = receipts.filter(destination__project_id=project_id)
     receipt = get_object_or_404(receipts, pk=receipt_id)
+    if receipt.destination.project_id:
+        ensure_project_access(request.user, receipt.destination.project_id)
     items = list(receipt.items.select_related("material__unit", "movement__location", "learned_from__receipt")
                  .defer("learned_from__receipt__original_xml"))
     multiple_destinations = len({item.movement.location_id for item in items if item.movement_id}) > 1
@@ -259,7 +268,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_GET
 def receipt_xml_view(request, receipt_id, project_id=None):
@@ -267,6 +276,8 @@ def receipt_xml_view(request, receipt_id, project_id=None):
     if project_id is not None:
         receipts = receipts.filter(destination__project_id=project_id)
     receipt = get_object_or_404(receipts, pk=receipt_id)
+    if receipt.destination.project_id:
+        ensure_project_access(request.user, receipt.destination.project_id)
     response = HttpResponse(bytes(receipt.original_xml), content_type="application/xml")
     response["Content-Disposition"] = f'attachment; filename="nfe-{receipt.access_key}.xml"'
     response["Cache-Control"] = "private, no-store"

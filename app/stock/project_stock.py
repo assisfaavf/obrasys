@@ -3,7 +3,6 @@ from uuid import uuid4
 
 from django import forms
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q
@@ -13,6 +12,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 from billing.models import WorkflowStatus
 from catalog.models import BudgetItem
 from core.models import Project
+from core.permissions import ensure_project_access, rbac_required
 from stock.measurement_posting import synchronize_measurement_stock
 from stock.models import (
     Material, MaterialMeasurementWarehouse, MeasurementStockPosting, MeasurementStockRule, ProjectStockSettings, StockLocation,
@@ -175,10 +175,11 @@ def _manual_movement(project, values, user):
     )
 
 
-@staff_member_required
+@rbac_required("stock.view_stockbalance")
 @require_http_methods(["GET", "POST"])
 def project_stock_view(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
     configuration = ProjectStockSettings.objects.select_related("warehouse").filter(project=project).first()
     action = request.POST.get("action")
     can_move = request.user.has_perm("stock.add_stockmovement")
@@ -258,10 +259,11 @@ def project_stock_view(request, project_id):
     })
 
 
-@staff_member_required
+@rbac_required("stock.view_stockbalance")
 @require_safe
 def project_stock_balances_view(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
     filter_form = BalanceFilterForm(request.GET, project=project)
     balances = []
     has_filters = False
@@ -278,9 +280,10 @@ def project_stock_balances_view(request, project_id):
     })
 
 
-@staff_member_required
+@rbac_required("stock.view_stockbalance")
 def project_stock_report_view(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
     return render(request, "stock/project/report.html", {
         "project": project, "balances": _project_balance_rows(project),
         "movements": get_stock_movements_report({"project_id": project.pk})["rows"],

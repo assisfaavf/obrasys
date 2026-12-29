@@ -771,6 +771,7 @@ def _create_export_record(
     status: str,
     error_message: str = "",
     summary_json: dict | None = None,
+    created_by=None,
 ):
     return MeasurementExport.objects.create(
         project=project,
@@ -780,6 +781,7 @@ def _create_export_record(
         status=status,
         error_message=error_message,
         summary_json=summary_json or {},
+        created_by=created_by,
     )
 
 
@@ -907,7 +909,7 @@ def _generate_workbook_for_periods(
         raise
 
 
-def generate_sienge_snapshot(period_id: int):
+def generate_sienge_snapshot(period_id: int, *, created_by=None):
     period = (
         MeasurementPeriod.objects.select_related("project", "project__client")
         .prefetch_related("lines__item__unit", "lines__location", "lines__extra_unit", "lines__histories")
@@ -929,6 +931,7 @@ def generate_sienge_snapshot(period_id: int):
             status=ExportStatus.OK,
             error_message=_build_error_message("Exportacao Sienge snapshot concluida.", summary_json),
             summary_json=summary_json,
+            created_by=created_by,
         )
         return export_record, output_path
     except Exception as exc:
@@ -939,11 +942,12 @@ def generate_sienge_snapshot(period_id: int):
             file_path=relative_file_path,
             status=ExportStatus.ERROR,
             error_message=f"[sienge_snapshot] {exc}",
+            created_by=created_by,
         )
         return export_record, None
 
 
-def generate_sienge_master(project_id: int):
+def generate_sienge_master(project_id: int, *, created_by=None):
     from core.models import Project
 
     project = Project.objects.select_related("client").get(pk=project_id)
@@ -972,6 +976,7 @@ def generate_sienge_master(project_id: int):
             status=ExportStatus.OK,
             error_message=_build_error_message("Exportacao Sienge mestre concluida.", summary_json),
             summary_json=summary_json,
+            created_by=created_by,
         )
         return export_record, output_path
     except Exception as exc:
@@ -982,5 +987,6 @@ def generate_sienge_master(project_id: int):
             file_path=relative_file_path,
             status=ExportStatus.ERROR,
             error_message=f"[sienge_master] {exc}",
+            created_by=created_by,
         )
         return export_record, None

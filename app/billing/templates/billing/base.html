@@ -21,21 +21,55 @@
         </span>
         Obrasys
       </a>
-      <nav class="topnav" aria-label="Navega&ccedil;&atilde;o principal">
-        <a href="{% url 'billing:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>In&iacute;cio</a>
-        <a href="{% url 'billing:project_list' %}"{% if request.resolver_match.url_name == 'project_list' %} aria-current="page"{% endif %}>Obras</a>
-        <a href="{% url 'stock:reports_home' %}"{% if request.resolver_match.url_name == 'reports_home' %} aria-current="page"{% endif %}>Estoque</a>
-        <a href="{% url 'admin:index' %}">Administra&ccedil;&atilde;o</a>
-      </nav>
-      {% if request.user.is_active and request.user.is_staff %}
-        <span class="account">{{ request.user.get_username }}</span>
-      {% else %}
-        <a class="button primary" href="{% url 'admin:login' %}?next={% url 'billing:home' %}">Entrar</a>
-      {% endif %}
+      {% block header_nav %}
+        <nav class="topnav" aria-label="Navega&ccedil;&atilde;o principal">
+          <a href="{% url 'billing:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>In&iacute;cio</a>
+          {% if not request.user.is_authenticated or perms.core.view_project %}
+            <a href="{% url 'billing:project_list' %}"{% if request.resolver_match.url_name == 'project_list' %} aria-current="page"{% endif %}>Obras</a>
+          {% endif %}
+          {% if not request.user.is_authenticated or perms.stock.view_stockbalance %}
+            <a href="{% url 'stock:reports_home' %}"{% if request.resolver_match.url_name == 'reports_home' %} aria-current="page"{% endif %}>Estoque</a>
+          {% endif %}
+          {% if not request.user.is_authenticated or request.user.is_staff %}
+            <a href="{% url 'admin:index' %}">Administra&ccedil;&atilde;o</a>
+          {% endif %}
+        </nav>
+      {% endblock %}
+      {% block header_account %}
+        {% if request.user.is_authenticated %}
+          <div class="account-controls">
+            <span class="account">
+              <strong>{{ request.user.get_username }}</strong>
+              {% if request.user.is_superuser %}
+                <span class="account-role">Admin</span>
+              {% elif request.user.pk %}
+                {% with role=request.user.groups.first %}
+                  {% if role %}
+                    <span class="account-role">{{ role.name }}</span>
+                  {% endif %}
+                {% endwith %}
+              {% endif %}
+            </span>
+            <form method="post" action="{% url 'logout' %}" class="logout-form">
+              {% csrf_token %}
+              <button type="submit" class="button logout-button">Sair</button>
+            </form>
+          </div>
+        {% else %}
+          <a class="button primary" href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Entrar</a>
+        {% endif %}
+      {% endblock %}
     </div>
   </header>
 
   <main id="conteudo" class="shell page">
+    {% block back_nav %}
+      {% if request.resolver_match.url_name != 'home' and request.resolver_match.url_name != 'login' %}
+        <div class="page-back-bar">
+          <a class="button page-back-button" href="{% url 'billing:home' %}" data-obrasys-back>&larr; Voltar</a>
+        </div>
+      {% endif %}
+    {% endblock %}
     {% if messages %}
       <ul class="messages" aria-label="Notifica&ccedil;&otilde;es">
         {% for message in messages %}

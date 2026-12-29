@@ -174,8 +174,27 @@
     true
   );
 
+  function initBackButtons() {
+    document.querySelectorAll("[data-obrasys-back]").forEach(function (link) {
+      link.addEventListener("click", function (event) {
+        if (window.history.length > 1 && document.referrer) {
+          try {
+            const refUrl = new URL(document.referrer);
+            if (refUrl.origin === window.location.origin && refUrl.href !== window.location.href) {
+              event.preventDefault();
+              window.history.back();
+            }
+          } catch (err) {
+            // Fallback para o href padrao
+          }
+        }
+      });
+    });
+  }
+
   function init() {
     restoreScrollPosition();
+    initBackButtons();
     const collected = collectErrors();
     showErrorPopup(collected.items, collected.firstFieldErrorEl);
   }

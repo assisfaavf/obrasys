@@ -5,18 +5,22 @@
 {% block content %}
   <h1>Painel de opera&ccedil;&otilde;es</h1>
   <div class="module-grid">
-    <a class="module module-works" href="{% url 'billing:project_list' %}">
-      <span class="module-mark" aria-hidden="true">&#9638;</span>
-      <h2>Obras</h2>
-      <p>Medi&ccedil;&otilde;es, di&aacute;rios de obra e ambientes predefinidos.</p>
-      <span class="module-action">Abrir obras <span aria-hidden="true">&rarr;</span></span>
-    </a>
-    <a class="module module-stock" href="{% url 'stock:reports_home' %}">
-      <span class="module-mark" aria-hidden="true">&#9636;</span>
-      <h2>Estoque</h2>
-      <p>Saldos por local e material, matriz de saldos e movimenta&ccedil;&otilde;es.</p>
-      <span class="module-action">Abrir estoque <span aria-hidden="true">&rarr;</span></span>
-    </a>
+    {% if not request.user.is_authenticated or perms.core.view_project %}
+      <a class="module module-works" href="{% url 'billing:project_list' %}">
+        <span class="module-mark" aria-hidden="true">&#9638;</span>
+        <h2>Obras</h2>
+        <p>Medi&ccedil;&otilde;es, di&aacute;rios de obra e ambientes predefinidos.</p>
+        <span class="module-action">Abrir obras <span aria-hidden="true">&rarr;</span></span>
+      </a>
+    {% endif %}
+    {% if not request.user.is_authenticated or perms.stock.view_stockbalance %}
+      <a class="module module-stock" href="{% url 'stock:reports_home' %}">
+        <span class="module-mark" aria-hidden="true">&#9636;</span>
+        <h2>Estoque</h2>
+        <p>Saldos por local e material, matriz de saldos e movimenta&ccedil;&otilde;es.</p>
+        <span class="module-action">Abrir estoque <span aria-hidden="true">&rarr;</span></span>
+      </a>
+    {% endif %}
     <a class="module module-admin" href="{% url 'admin:index' %}">
       <span class="module-mark" aria-hidden="true">&#9881;</span>
       <h2>Administra&ccedil;&atilde;o</h2>
@@ -31,7 +35,7 @@
     </a>
   </div>
 
-  {% if request.user.is_active and request.user.is_staff %}
+  {% if request.user.is_active and request.user.is_staff and perms.core.view_project %}
     <section class="home-projects" aria-labelledby="my-projects">
       <div class="section-heading">
         <h2 id="my-projects">Obras cadastradas</h2>
@@ -46,8 +50,15 @@
                 <span class="muted">{{ project.client.name }}</span>
               </div>
               <div class="actions">
-                <a href="{% url 'billing:project_detail' project.id %}#medicoes">Medi&ccedil;&otilde;es</a>
-                <a href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras</a>
+                {% if perms.billing.view_measurementperiod %}
+                  <a href="{% url 'billing:project_detail' project.id %}#medicoes">Medi&ccedil;&otilde;es</a>
+                {% endif %}
+                {% if perms.rdo.view_dailyworklog %}
+                  <a href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras</a>
+                {% endif %}
+                {% if perms.stock.view_stockbalance %}
+                  <a href="{% url 'stock:project_stock' project.id %}">Estoque da obra</a>
+                {% endif %}
               </div>
             </li>
           {% endfor %}

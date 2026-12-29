@@ -1,25 +1,26 @@
 import logging
 
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.http import require_POST
 
 from billing.models import MeasurementPeriod
 from core.models import Project
+from core.permissions import ensure_project_access, rbac_required
 from exports.models import ExportStatus
 
 logger = logging.getLogger(__name__)
 
 
-@staff_member_required
+@rbac_required("exports.add_measurementexport")
 @require_POST
 def measurement_export_xlsx_view(request, measurement_id: int):
     import billing.views as billing_views
 
     period = get_object_or_404(MeasurementPeriod, pk=measurement_id)
-    export_record, xlsx_path = billing_views.generate_xlsx_boletim(period.id)
+    ensure_project_access(request.user, period.project_id)
+    export_record, xlsx_path = billing_views.generate_xlsx_boletim(period.id, created_by=request.user)
 
     if export_record.status != ExportStatus.OK or xlsx_path is None:
         logger.warning(
@@ -41,13 +42,14 @@ def measurement_export_xlsx_view(request, measurement_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("exports.add_measurementexport")
 @require_POST
 def measurement_export_sienge_snapshot_view(request, measurement_id: int):
     import billing.views as billing_views
 
     period = get_object_or_404(MeasurementPeriod, pk=measurement_id)
-    export_record, snapshot_path = billing_views.generate_sienge_snapshot(period.id)
+    ensure_project_access(request.user, period.project_id)
+    export_record, snapshot_path = billing_views.generate_sienge_snapshot(period.id, created_by=request.user)
 
     if export_record.status != ExportStatus.OK or snapshot_path is None:
         logger.warning(
@@ -69,13 +71,14 @@ def measurement_export_sienge_snapshot_view(request, measurement_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("exports.add_measurementexport")
 @require_POST
 def project_export_sienge_master_view(request, project_id: int):
     import billing.views as billing_views
 
     project = get_object_or_404(Project, pk=project_id)
-    export_record, master_path = billing_views.generate_sienge_master(project.id)
+    ensure_project_access(request.user, project)
+    export_record, master_path = billing_views.generate_sienge_master(project.id, created_by=request.user)
 
     if export_record.status != ExportStatus.OK or master_path is None:
         logger.warning(

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -102,3 +103,30 @@ class LocationTemplateItem(models.Model):
 
     def __str__(self) -> str:
         return f"{self.template.name} - {self.code}"
+
+
+class ProjectMembership(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="project_memberships",
+        verbose_name="Usuário",
+    )
+    project = models.ForeignKey(
+        "core.Project",
+        on_delete=models.CASCADE,
+        related_name="memberships",
+        verbose_name="Obra",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Vínculo de usuário por obra"
+        verbose_name_plural = "Vínculos de usuários por obra"
+        constraints = [
+            models.UniqueConstraint(fields=["user", "project"], name="uniq_user_project_membership"),
+        ]
+        ordering = ["project_id", "user_id"]
+
+    def __str__(self) -> str:
+        return f"{self.user} -> {self.project}"

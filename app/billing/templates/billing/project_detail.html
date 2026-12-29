@@ -7,32 +7,46 @@
   <p class="muted">Cliente: {{ project.client.name }} | Situa&ccedil;&atilde;o: {{ project.get_status_display }}</p>
 
   <div class="actions">
-    <a href="{% url 'billing:measurement_new' project.id %}">Nova medi&ccedil;&atilde;o</a>
-    <a href="{% url 'stock:project_stock' project.id %}">Estoque da obra</a>
-    <a href="{% url 'billing:predefined_environment_list' project.id %}">Ambientes predefinidos</a>
-    <a href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras (RDO)</a>
-    <a href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
-    {% if sienge_template_available %}
-      <form method="post" action="{% url 'billing:project_export_sienge_master' project.id %}">
-        {% csrf_token %}
-        <button type="submit">Gerar/Atualizar Sienge Mestre</button>
-      </form>
-    {% else %}
-      <span class="errors">{{ sienge_template_error }}</span>
+    {% if perms.billing.add_measurementperiod %}
+      <a href="{% url 'billing:measurement_new' project.id %}">Nova medi&ccedil;&atilde;o</a>
+    {% endif %}
+    {% if perms.stock.view_stockbalance %}
+      <a href="{% url 'stock:project_stock' project.id %}">Estoque da obra</a>
+    {% endif %}
+    {% if perms.billing.view_predefinedenvironment %}
+      <a href="{% url 'billing:predefined_environment_list' project.id %}">Ambientes predefinidos</a>
+    {% endif %}
+    {% if perms.rdo.view_dailyworklog %}
+      <a href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras (RDO)</a>
+    {% endif %}
+    {% if perms.rdo.view_projectworkorderinfo %}
+      <a href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
+    {% endif %}
+    {% if perms.exports.add_measurementexport %}
+      {% if sienge_template_available %}
+        <form method="post" action="{% url 'billing:project_export_sienge_master' project.id %}">
+          {% csrf_token %}
+          <button type="submit">Gerar/Atualizar Sienge Mestre</button>
+        </form>
+      {% else %}
+        <span class="errors">{{ sienge_template_error }}</span>
+      {% endif %}
     {% endif %}
   </div>
 
-  <div class="card">
-    <h2>Template de locais</h2>
-    <form method="post">
-      {% csrf_token %}
-      {{ template_form.as_p }}
-      <div class="actions">
-        <button type="submit" name="action" value="save_location_template">Salvar template</button>
-        <button type="submit" name="action" value="apply_location_template">Aplicar template</button>
-      </div>
-    </form>
-  </div>
+  {% if perms.core.change_project %}
+    <div class="card">
+      <h2>Template de locais</h2>
+      <form method="post">
+        {% csrf_token %}
+        {{ template_form.as_p }}
+        <div class="actions">
+          <button type="submit" name="action" value="save_location_template">Salvar template</button>
+          <button type="submit" name="action" value="apply_location_template">Aplicar template</button>
+        </div>
+      </form>
+    </div>
+  {% endif %}
 
   <div class="card">
     <h2>Locais do projeto</h2>
@@ -62,35 +76,37 @@
     </table>
   </div>
 
-  <h2 id="medicoes">Medi&ccedil;&otilde;es</h2>
-  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="medicoes">
-  <table>
-    <thead>
-      <tr>
-        <th>N&uacute;mero</th>
-        <th>M&ecirc;s de refer&ecirc;ncia</th>
-        <th>Situa&ccedil;&atilde;o</th>
-        <th>Financeiro</th>
-        <th>Total registrado</th>
-        <th>A&ccedil;&otilde;es</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for period in periods %}
+  {% if perms.billing.view_measurementperiod %}
+    <h2 id="medicoes">Medi&ccedil;&otilde;es</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="medicoes">
+    <table>
+      <thead>
         <tr>
-          <td>{{ period.number }}</td>
-          <td>{{ period.ref_month|date:"m/Y" }}</td>
-          <td>{{ period.workflow_status }}</td>
-          <td>{{ period.financial_status }}</td>
-          <td>{{ period.total_indexed_snapshot|default:period.total_total_snapshot }}</td>
-          <td><a href="{% url 'billing:measurement_detail' period.id %}">Abrir medi&ccedil;&atilde;o</a></td>
+          <th>N&uacute;mero</th>
+          <th>M&ecirc;s de refer&ecirc;ncia</th>
+          <th>Situa&ccedil;&atilde;o</th>
+          <th>Financeiro</th>
+          <th>Total registrado</th>
+          <th>A&ccedil;&otilde;es</th>
         </tr>
-      {% empty %}
-        <tr>
-          <td colspan="6">Nenhuma medi&ccedil;&atilde;o cadastrada.</td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
+      </thead>
+      <tbody>
+        {% for period in periods %}
+          <tr>
+            <td>{{ period.number }}</td>
+            <td>{{ period.ref_month|date:"m/Y" }}</td>
+            <td>{{ period.workflow_status }}</td>
+            <td>{{ period.financial_status }}</td>
+            <td>{{ period.total_indexed_snapshot|default:period.total_total_snapshot }}</td>
+            <td><a href="{% url 'billing:measurement_detail' period.id %}">Abrir medi&ccedil;&atilde;o</a></td>
+          </tr>
+        {% empty %}
+          <tr>
+            <td colspan="6">Nenhuma medi&ccedil;&atilde;o cadastrada.</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  {% endif %}
 {% endblock %}

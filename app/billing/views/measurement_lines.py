@@ -1,5 +1,4 @@
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 
@@ -19,12 +18,14 @@ from billing.services.measurement_lines import (
     update_history_entry,
 )
 from billing.views.helpers import _build_additional_materials_map
+from core.permissions import ensure_project_access, rbac_required
 
 
-@staff_member_required
+@rbac_required("billing.change_measurementline")
 def measurement_line_edit_view(request, line_id: int):
     line = get_object_or_404(MeasurementLine.objects.select_related("period", "item"), pk=line_id)
     period = line.period
+    ensure_project_access(request.user, period.project_id)
 
     if period.workflow_status != WorkflowStatus.DRAFT:
         messages.error(request, "Periodo nao esta em DRAFT.")
@@ -96,10 +97,11 @@ def measurement_line_edit_view(request, line_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("billing.delete_measurementline")
 def measurement_line_delete_view(request, line_id: int):
     line = get_object_or_404(MeasurementLine.objects.select_related("period"), pk=line_id)
     period = line.period
+    ensure_project_access(request.user, period.project_id)
 
     if line.is_generated_additional:
         messages.error(
@@ -127,7 +129,7 @@ def measurement_line_delete_view(request, line_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("billing.change_measurementline")
 def measurement_line_history_edit_view(request, history_id: int):
     history = get_object_or_404(
         MeasurementLineHistory.objects.select_related("line__period", "line__item"),
@@ -135,6 +137,7 @@ def measurement_line_history_edit_view(request, history_id: int):
     )
     line = history.line
     period = line.period
+    ensure_project_access(request.user, period.project_id)
 
     if period.workflow_status != WorkflowStatus.DRAFT:
         messages.error(request, "Periodo nao esta em DRAFT.")

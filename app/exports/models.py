@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -29,6 +30,13 @@ class MeasurementExport(models.Model):
     status = models.CharField(max_length=10, choices=ExportStatus.choices)
     error_message = models.TextField(blank=True)
     summary_json = models.JSONField(default=dict, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="measurement_exports",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

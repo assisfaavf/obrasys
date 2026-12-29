@@ -658,7 +658,7 @@ def _render_sheet(ws: Worksheet, period: MeasurementPeriod, data: dict, context:
     _render_summary_and_signatures(ws, row, context)
 
 
-def generate_xlsx_boletim(period_id: int):
+def generate_xlsx_boletim(period_id: int, *, created_by=None):
     period = (
         MeasurementPeriod.objects.select_related("project", "project__client")
         .prefetch_related(
@@ -707,6 +707,7 @@ def generate_xlsx_boletim(period_id: int):
             export_type=ExportType.XLSX_BOLETIM,
             file_path=relative_file_path,
             status=ExportStatus.OK,
+            created_by=created_by,
         )
         return export_record, output_path
 
@@ -720,5 +721,6 @@ def generate_xlsx_boletim(period_id: int):
             file_path=relative_file_path,
             status=ExportStatus.ERROR,
             error_message=f"[xlsx_boletim] {exc}",
+            created_by=created_by,
         )
         return export_record, None

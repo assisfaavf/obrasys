@@ -1,0 +1,57 @@
+{% extends "billing/base.html" %}
+
+{% block title %}Entrar | Obrasys{% endblock %}
+
+{% block header_nav %}{% endblock %}
+{% block header_account %}{% endblock %}
+{% block back_nav %}{% endblock %}
+
+{% block content %}
+  <section class="auth-shell" aria-labelledby="login-heading">
+    <div class="auth-card">
+      <h1 id="login-heading">Acessar o Obrasys</h1>
+      <p class="muted">Entre com seu usu&aacute;rio e senha para acessar suas obras e m&oacute;dulos autorizados.</p>
+
+      {% if request.user.is_authenticated and not request.user.is_staff %}
+        <div class="messages" role="alert">
+          <ul>
+            <li class="warning">
+              Voc&ecirc; est&aacute; conectado como <strong>{{ request.user.get_username }}</strong>, mas esta conta n&atilde;o possui acesso operacional. Entre com outra conta abaixo.
+            </li>
+          </ul>
+        </div>
+      {% endif %}
+
+      {% if form.non_field_errors %}
+        <ul class="errorlist" role="alert">
+          {% for error in form.non_field_errors %}
+            <li>{{ error }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+
+      <form method="post" action="{% url 'login' %}" class="auth-form" novalidate>
+        {% csrf_token %}
+        {% if next %}
+          <input type="hidden" name="next" value="{{ next }}">
+        {% endif %}
+
+        <div class="auth-field">
+          <label for="{{ form.username.id_for_label }}">Usu&aacute;rio</label>
+          {{ form.username }}
+          {{ form.username.errors }}
+        </div>
+
+        <div class="auth-field">
+          <label for="{{ form.password.id_for_label }}">Senha</label>
+          {{ form.password }}
+          {{ form.password.errors }}
+        </div>
+
+        <div class="auth-actions">
+          <button type="submit" class="button primary">Entrar</button>
+        </div>
+      </form>
+    </div>
+  </section>
+{% endblock %}

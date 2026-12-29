@@ -10,6 +10,7 @@ from django.views.decorators.http import require_http_methods
 
 from billing.models import MeasurementLineHistory, MeasurementPeriod, WorkflowStatus
 from core.models import Project
+from core.permissions import ensure_project_access, filter_projects_for_user
 from stock.issue_forms import (
     IssueAllocationForm, IssueConfirmationForm, IssueFromMeasurementForm, IssueHeaderForm, IssueItemFormSet,
     IssueReturnForm, WithdrawalApplicationForm, available_issue_items, compatible_issue_items, legacy_issue_movements,
@@ -22,14 +23,24 @@ from stock.models import MeasurementStockPosting, ProjectStockSettings, StockIss
 from stock.project_routes import stock_url
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 def issues_view(request, project_id=None):
     project = get_object_or_404(Project, pk=project_id) if project_id is not None else None
+    if project is not None:
+        ensure_project_access(request.user, project)
     withdrawal = project is not None and request.GET.get("retirada") == "1"
     pending_only = withdrawal and request.GET.get("status") == "pendente"
-    locations = issue_locations(withdrawal=withdrawal).select_related("project")
-    issues = StockIssue.objects.filter(is_withdrawal=withdrawal).select_related("location__project", "project_location", "discipline")
+    locations = filter_projects_for_user(
+        issue_locations(withdrawal=withdrawal).select_related("project"),
+        request.user,
+        "project_id",
+    )
+    issues = filter_projects_for_user(
+        StockIssue.objects.filter(is_withdrawal=withdrawal).select_related("location__project", "project_location", "discipline"),
+        request.user,
+        "location__project_id",
+    )
     if project:
         locations = locations.filter(project=project)
         issues = issues.filter(location__project=project)
@@ -43,7 +54,7 @@ def issues_view(request, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def issue_create_view(request, location_id, project_id=None):
@@ -52,6 +63,7 @@ def issue_create_view(request, location_id, project_id=None):
     if project_id is not None:
         locations = locations.filter(project_id=project_id)
     location = get_object_or_404(locations, pk=location_id)
+    ensure_project_access(request.user, location.project_id)
     history = None
     if "history" in request.GET and not withdrawal:
         if not request.user.has_perm("billing.change_measurementperiod"):
@@ -87,7 +99,7 @@ def issue_create_view(request, location_id, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required("stock.add_stockmovement", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def issue_detail_view(request, issue_id, project_id=None):
@@ -95,6 +107,7 @@ def issue_detail_view(request, issue_id, project_id=None):
     if project_id is not None:
         issues = issues.filter(location__project_id=project_id)
     issue = get_object_or_404(issues, pk=issue_id)
+    ensure_project_access(request.user, issue.location.project_id)
     items = list(issue.items.select_related("material", "unit", "movement"))
     action = request.POST.get("action")
     can_measure = issue.is_withdrawal and issue.confirmed_at and request.user.has_perm("billing.change_measurementperiod")
@@ -178,7 +191,7 @@ def issue_detail_view(request, issue_id, project_id=None):
     })
 
 
-@staff_member_required
+@staff_member_required(login_url="login")
 @permission_required(("stock.add_stockmovement", "billing.change_measurementperiod"), raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def measurement_issues_view(request, measurement_id, project_id=None):
@@ -186,6 +199,7 @@ def measurement_issues_view(request, measurement_id, project_id=None):
     if project_id is not None:
         periods = periods.filter(project_id=project_id)
     period = get_object_or_404(periods, pk=measurement_id)
+    ensure_project_access(request.user, period.project_id)
     automatic = ProjectStockSettings.objects.filter(project=period.project).exists()
     is_draft = period.workflow_status == WorkflowStatus.DRAFT
     action = request.POST.get("action")

@@ -49,7 +49,13 @@ class HomeViewTests(TestCase):
         self.assertNotContains(response, self.project.name)
 
     def test_staff_home_offers_project_shortcuts(self):
-        self.client.force_login(get_user_model().objects.create_user(username="equipe", is_staff=True))
+        self.client.force_login(
+            get_user_model().objects.create_superuser(
+                username="equipe",
+                email="equipe@example.com",
+                password="secret",
+            )
+        )
 
         response = self.client.get(reverse("billing:home"))
 

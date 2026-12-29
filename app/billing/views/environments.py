@@ -1,7 +1,6 @@
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Max
@@ -20,11 +19,13 @@ from billing.models import (
 )
 from billing.views.helpers import _parse_positive_int
 from core.models import Project
+from core.permissions import ensure_project_access, rbac_required
 
 
-@staff_member_required
+@rbac_required("billing.view_predefinedenvironment")
 def predefined_environment_list_view(request, project_id: int):
     project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
     environments = (
         PredefinedEnvironment.objects.filter(project=project)
         .annotate(
@@ -43,9 +44,10 @@ def predefined_environment_list_view(request, project_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("billing.add_predefinedenvironment")
 def predefined_environment_create_view(request, project_id: int):
     project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
     if request.method == "POST":
         form = PredefinedEnvironmentForm(request.POST, project=project)
         if form.is_valid():
@@ -66,9 +68,10 @@ def predefined_environment_create_view(request, project_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("billing.change_predefinedenvironment")
 def predefined_environment_edit_view(request, environment_id: int):
     environment = get_object_or_404(PredefinedEnvironment.objects.select_related("project"), pk=environment_id)
+    ensure_project_access(request.user, environment.project)
     if request.method == "POST":
         form = PredefinedEnvironmentForm(request.POST, instance=environment, project=environment.project)
         if form.is_valid():
@@ -90,7 +93,7 @@ def predefined_environment_edit_view(request, environment_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("billing.change_predefinedenvironment")
 def predefined_environment_detail_view(request, environment_id: int):
     environment = get_object_or_404(
         PredefinedEnvironment.objects.select_related("project").prefetch_related(
@@ -100,6 +103,7 @@ def predefined_environment_detail_view(request, environment_id: int):
         ),
         pk=environment_id,
     )
+    ensure_project_access(request.user, environment.project)
     discipline_form = PredefinedEnvironmentDisciplineForm(environment=environment)
     material_forms: dict[int, PredefinedEnvironmentMaterialForm] = {}
 
@@ -214,12 +218,13 @@ def predefined_environment_detail_view(request, environment_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("billing.change_predefinedenvironment")
 def predefined_environment_duplicate_view(request, environment_id: int):
     environment = get_object_or_404(
         PredefinedEnvironment.objects.select_related("project").prefetch_related("disciplines__materials"),
         pk=environment_id,
     )
+    ensure_project_access(request.user, environment.project)
     if request.method != "POST":
         messages.error(request, "Acao invalida para duplicar ambiente.")
         return redirect("billing:predefined_environment_detail", environment_id=environment.id)

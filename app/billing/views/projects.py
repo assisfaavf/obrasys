@@ -1,10 +1,10 @@
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 
 from core.forms import ProjectLocationTemplateForm
 from core.models import Project
+from core.permissions import ensure_project_access, filter_projects_for_user, rbac_required
 from core.services import apply_location_template_to_project
 from utils.paths import get_template_path
 
@@ -12,22 +12,31 @@ from utils.paths import get_template_path
 def home_view(request):
     projects = ()
     if request.user.is_active and request.user.is_staff:
-        projects = Project.objects.select_related("client").order_by("name", "pk")[:5]
+        projects = filter_projects_for_user(
+            Project.objects.select_related("client").order_by("name", "pk"),
+            request.user,
+        )[:5]
     return render(request, "billing/home.html", {"projects": projects})
 
 
-@staff_member_required
+@rbac_required("core.view_project")
 def project_list_view(request):
-    projects = Project.objects.select_related("client").order_by("name")
+    projects = filter_projects_for_user(
+        Project.objects.select_related("client").order_by("name"),
+        request.user,
+    )
     return render(request, "billing/project_list.html", {"projects": projects})
 
 
-@staff_member_required
+@rbac_required("core.view_project")
 def project_detail_view(request, project_id: int):
     project = get_object_or_404(Project.objects.select_related("client", "location_template"), pk=project_id)
+    ensure_project_access(request.user, project)
     template_form = ProjectLocationTemplateForm(instance=project, prefix="project")
 
     if request.method == "POST":
+        if not request.user.has_perm("core.change_project"):
+            raise PermissionDenied("Você não possui permissão para alterar configurações desta obra.")
         action = request.POST.get("action")
         if action in {"save_location_template", "apply_location_template"}:
             template_form = ProjectLocationTemplateForm(request.POST, instance=project, prefix="project")

@@ -18,10 +18,10 @@ from core.models import Client, Project
 class ContractedLineMergeTests(TestCase):
     def setUp(self):
         user_model = get_user_model()
-        self.user = user_model.objects.create_user(
+        self.user = user_model.objects.create_superuser(
             username="staff-merge",
+            email="staff-merge@example.com",
             password="secret123",
-            is_staff=True,
         )
         self.client.force_login(self.user)
         self.client_obj = Client.objects.create(name="Cliente Merge")

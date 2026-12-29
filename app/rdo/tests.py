@@ -414,10 +414,10 @@ class RdoExportTests(TestCase):
 
 class RdoViewTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(
+        self.user = get_user_model().objects.create_superuser(
             username="staff-rdo",
+            email="staff-rdo@example.com",
             password="password",
-            is_staff=True,
         )
         self.client.force_login(self.user)
         self.client_obj = Client.objects.create(name="Cliente View RDO")
