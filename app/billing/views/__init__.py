@@ -30,6 +30,7 @@ from billing.views.measurement_lines import (
     measurement_line_edit_view,
     measurement_line_history_edit_view,
 )
+from billing.views.measurement_rdo_import import measurement_rdo_import_view
 from billing.views.measurements import (
     measurement_detail_view,
     measurement_new_view,
@@ -65,6 +66,7 @@ __all__ = [
     "measurement_line_edit_view",
     "measurement_line_history_edit_view",
     "measurement_new_view",
+    "measurement_rdo_import_view",
     "predefined_environment_create_view",
     "predefined_environment_detail_view",
     "predefined_environment_duplicate_view",

@@ -74,7 +74,7 @@ def measurement_line_edit_view(request, line_id: int):
     else:
         form = None
 
-    histories = line.histories.select_related("created_by").order_by(
+    histories = line.histories.select_related("created_by", "source_rdo_entry__daily_log").order_by(
         "-application_date",
         "-created_at",
         "-id",

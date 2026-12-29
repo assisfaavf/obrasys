@@ -50,6 +50,11 @@ urlpatterns = [
         name="measurement_environment_materials_add",
     ),
     path(
+        "measurements/<int:measurement_id>/materials/rdo-import/",
+        views.measurement_rdo_import_view,
+        name="measurement_rdo_import",
+    ),
+    path(
         "measurements/<int:measurement_id>/export/xlsx",
         views.measurement_export_xlsx_view,
         name="measurement_export_xlsx",

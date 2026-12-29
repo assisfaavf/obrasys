@@ -328,6 +328,9 @@
           {% if has_active_predefined_environments %}
             <a href="{% url 'billing:measurement_environment_materials_add' period.id %}">Adicionar materiais por ambiente</a>
           {% endif %}
+          {% if perms.rdo.view_dailyworklog %}
+            <a href="{% url 'billing:measurement_rdo_import' period.id %}">Importar materiais do RDO</a>
+          {% endif %}
         {% endif %}
       </p>
       <form method="post">

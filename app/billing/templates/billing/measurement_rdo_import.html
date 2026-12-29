@@ -1,0 +1,449 @@
+{% extends "billing/base.html" %}
+{% load billing_format %}
+
+{% block title %}Importar materiais do RDO{% endblock %}
+
+{% block content %}
+  <style>
+    .rdo-import-filter {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: flex-end;
+    }
+
+    .rdo-import-filter p {
+      margin: 0;
+    }
+
+    .rdo-import-table {
+      width: 100%;
+      table-layout: fixed;
+    }
+
+    .rdo-import-table th,
+    .rdo-import-table td {
+      overflow-wrap: anywhere;
+      vertical-align: top;
+    }
+
+    .rdo-import-table th:nth-child(1),
+    .rdo-import-table td:nth-child(1) {
+      width: 44px;
+      text-align: center;
+    }
+
+    .rdo-import-table th:nth-child(3),
+    .rdo-import-table td:nth-child(3) {
+      width: 130px;
+    }
+
+    .rdo-import-table th:nth-child(5),
+    .rdo-import-table td:nth-child(5) {
+      width: 125px;
+    }
+
+    .rdo-import-table th:nth-child(6),
+    .rdo-import-table td:nth-child(6) {
+      width: 220px;
+    }
+
+    .rdo-entry-list {
+      margin: 0;
+      padding-left: 16px;
+      font-size: 0.88rem;
+    }
+
+    .rdo-entry-list li {
+      margin-bottom: 4px;
+    }
+
+    .rdo-balance-ok {
+      color: #1b6b3a;
+      font-weight: 600;
+      display: block;
+    }
+
+    .rdo-balance-excess {
+      color: #b42318;
+      font-weight: 600;
+      display: block;
+    }
+
+    .rdo-balance-meta {
+      color: #555;
+      font-size: 0.82rem;
+      margin-top: 2px;
+    }
+
+    tr.rdo-excess-row {
+      background: #fff6f5;
+    }
+
+    .rdo-excess-box {
+      margin-top: 8px;
+      padding: 8px;
+      border-left: 3px solid #d97706;
+      background: #fffbeb;
+      border-radius: 4px;
+    }
+
+    .rdo-excess-box label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #92400e;
+    }
+
+    .rdo-excess-box textarea {
+      width: 100%;
+      box-sizing: border-box;
+    }
+
+    .rdo-supply-badge {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: #e0f2fe;
+      color: #075985;
+    }
+
+    @media (max-width: 820px) {
+      .rdo-import-table,
+      .rdo-import-table thead,
+      .rdo-import-table tbody,
+      .rdo-import-table th,
+      .rdo-import-table td,
+      .rdo-import-table tr {
+        display: block;
+        width: 100%;
+      }
+
+      .rdo-import-table thead {
+        display: none;
+      }
+
+      .rdo-import-table tr {
+        border: 1px solid #d0d7de;
+        margin-bottom: 12px;
+      }
+    }
+  </style>
+
+  <h1>Importar materiais do RDO</h1>
+  <p class="muted">
+    Medicao {{ period.number }} — {{ period.project.name }} |
+    Periodo da medicao: {{ period.start_date|date:"d/m/Y" }} a {{ period.end_date|date:"d/m/Y" }}
+  </p>
+
+  <div class="card">
+    <h2>1. Selecionar intervalo de datas do RDO</h2>
+    <form method="get" class="rdo-import-filter">
+      <p>
+        <label for="id_start_date">Data inicial</label><br>
+        <input type="date" id="id_start_date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" required>
+      </p>
+      <p>
+        <label for="id_end_date">Data final</label><br>
+        <input type="date" id="id_end_date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" required>
+      </p>
+      <p>
+        <button type="submit">Carregar apontamentos</button>
+      </p>
+    </form>
+    {% if filter_errors %}
+      <ul class="errors">
+        {% for err in filter_errors %}
+          <li>{{ err }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+
+  {% if not filter_errors %}
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Prontos para importar</div>
+        <div class="kpi-value">{{ preview.eligible_entries_count }}</div>
+        <div class="kpi-sub">{{ preview.eligible_groups_count }} agrupamento(s) item + local</div>
+      </div>
+      <div class="kpi-card {% if preview.excess_groups_count %}kpi-card-danger{% endif %}">
+        <div class="kpi-label">Agrupamentos com excedente</div>
+        <div class="kpi-value">{{ preview.excess_groups_count }}</div>
+        <div class="kpi-sub">Exigem justificativa para importar</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Ja importados</div>
+        <div class="kpi-value">{{ preview.already_imported_count }}</div>
+        <div class="kpi-sub">Bloqueados contra duplicidade</div>
+      </div>
+      <div class="kpi-card {% if preview.invalid_entries_count %}kpi-card-warning{% endif %}">
+        <div class="kpi-label">Pendentes de validacao</div>
+        <div class="kpi-value">{{ preview.invalid_entries_count }}</div>
+        <div class="kpi-sub">Ajuste no RDO para habilitar</div>
+      </div>
+    </div>
+
+    {% if import_errors %}
+      <div class="card">
+        <div class="errors">
+          <strong>Nao foi possivel concluir a importacao:</strong>
+          <ul>
+            {% for err in import_errors %}
+              <li>{{ err }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="card">
+      <h2>2. Pre-visualizacao agrupada (prontos para importar)</h2>
+      {% if preview.groups %}
+        <form method="post" id="rdo-import-form">
+          {% csrf_token %}
+          <input type="hidden" name="start_date" value="{{ start_date|date:'Y-m-d' }}">
+          <input type="hidden" name="end_date" value="{{ end_date|date:'Y-m-d' }}">
+
+          <div class="actions" style="margin-bottom: 12px;">
+            <button type="button" id="rdo-select-all">Marcar todos</button>
+            <button type="button" id="rdo-deselect-all">Desmarcar todos</button>
+          </div>
+
+          <table class="rdo-import-table">
+            <thead>
+              <tr>
+                <th><span class="sr-only">Sel.</span></th>
+                <th>Item do orcamento (EAP)</th>
+                <th>Local</th>
+                <th>Apontamentos no RDO</th>
+                <th>Qtd total RDO</th>
+                <th>Saldo contratual</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for group in preview.groups %}
+                <tr class="{% if group.requires_excess_justification %}rdo-excess-row{% endif %}">
+                  <td>
+                    <input
+                      type="checkbox"
+                      class="rdo-group-checkbox"
+                      name="selected_groups"
+                      value="{{ group.group_key }}"
+                      {% if group.is_selected %}checked{% endif %}
+                    >
+                    <input
+                      type="hidden"
+                      name="group_entries_{{ group.group_key }}"
+                      value="{{ group.entry_ids_csv }}"
+                    >
+                  </td>
+                  <td>
+                    <strong>{{ group.item.eap_code }}</strong> — {{ group.item.description }}
+                    {% if group.is_supply %}
+                      <div><span class="rdo-supply-badge">Insumo ({{ group.item.discipline.name }})</span></div>
+                    {% endif %}
+                    {% if group.requires_excess_justification %}
+                      <div class="rdo-excess-box">
+                        <label for="id_excess_{{ group.group_key }}">
+                          Justificativa do excedente ({{ group.projected_excess_qty|br_decimal:3 }} {{ group.unit_code }}):
+                        </label>
+                        <textarea
+                          id="id_excess_{{ group.group_key }}"
+                          name="excess_justification_{{ group.group_key }}"
+                          rows="2"
+                          placeholder="Informe o motivo do excedente ou preencha a justificativa geral abaixo"
+                        >{{ group.posted_excess_justification }}</textarea>
+                      </div>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if group.location %}
+                      {{ group.location.code }} — {{ group.location.name }}
+                    {% else %}
+                      <span class="muted">Sem local</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    <ul class="rdo-entry-list">
+                      {% for entry in group.entries %}
+                        <li>
+                          <a href="{% url 'rdo:daily_log_detail' entry.daily_log_id %}">
+                            {{ entry.daily_log.log_date|date:"d/m/Y" }}
+                          </a>:
+                          <strong>{{ entry.quantity|br_decimal:3 }} {{ group.unit_code }}</strong>
+                          {% if entry.notes %}
+                            <span class="muted">— {{ entry.notes|truncatechars:60 }}</span>
+                          {% endif %}
+                        </li>
+                      {% endfor %}
+                    </ul>
+                  </td>
+                  <td>
+                    <strong>{{ group.total_qty|br_decimal:3 }} {{ group.unit_code }}</strong>
+                    <div class="rdo-balance-meta">{{ group.entry_count }} apontamento(s)</div>
+                  </td>
+                  <td>
+                    {% if group.requires_excess_justification %}
+                      <span class="rdo-balance-excess">
+                        Excedente: {{ group.projected_excess_qty|br_decimal:3 }} {{ group.unit_code }}
+                      </span>
+                    {% else %}
+                      <span class="rdo-balance-ok">Dentro do saldo contratual</span>
+                    {% endif %}
+                    <div class="rdo-balance-meta">
+                      Disponivel: {{ group.available_qty|br_decimal:3 }} {{ group.unit_code }}<br>
+                      Contratado: {{ group.contracted_qty|br_decimal:3 }} | Consumido: {{ group.consumed_qty|br_decimal:3 }}
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+
+          <div style="margin-top: 16px;">
+            <h3>Informacoes opcionais da importacao</h3>
+            <p>
+              <label for="id_application_reference">Referencia da aplicacao (aplicada apenas a itens comuns, ignorada em insumos)</label><br>
+              <input
+                type="text"
+                id="id_application_reference"
+                name="application_reference"
+                maxlength="150"
+                value="{{ application_reference }}"
+                placeholder="Ex.: Importacao RDO {{ start_date|date:'d/m' }} a {{ end_date|date:'d/m' }}"
+                style="width: min(100%, 36rem);"
+              >
+            </p>
+            <p>
+              <label for="id_note">Observacao adicional (anexada ao historico)</label><br>
+              <input
+                type="text"
+                id="id_note"
+                name="note"
+                maxlength="200"
+                value="{{ note }}"
+                style="width: min(100%, 36rem);"
+              >
+            </p>
+            <p>
+              <label for="id_shared_excess_justification">Justificativa geral de excedente (fallback para grupos excedentes sem justificativa propria)</label><br>
+              <textarea
+                id="id_shared_excess_justification"
+                name="shared_excess_justification"
+                rows="2"
+                style="width: min(100%, 36rem);"
+              >{{ shared_excess_justification }}</textarea>
+            </p>
+          </div>
+
+          <div class="actions">
+            <button type="submit">Importar selecionados para a medicao</button>
+            <a href="{% url 'billing:measurement_detail' period.id %}">Voltar para a medicao</a>
+          </div>
+        </form>
+      {% else %}
+        <p class="muted">Nenhum apontamento de material elegivel para importacao no intervalo selecionado.</p>
+        <p><a href="{% url 'billing:measurement_detail' period.id %}">Voltar para a medicao</a></p>
+      {% endif %}
+    </div>
+
+    {% if preview.invalid_entries %}
+      <div class="card">
+        <h2>3. Apontamentos pendentes de validacao (nao elegiveis)</h2>
+        <p class="muted">Estes apontamentos do RDO nao podem ser importados ainda. Abra o RDO correspondente para vincular item da EAP ou localizacao.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Data RDO</th>
+              <th>Material informado</th>
+              <th>Local</th>
+              <th>Quantidade</th>
+              <th>Motivo do bloqueio</th>
+              <th>Acao</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview.invalid_entries %}
+              <tr>
+                <td>{{ row.entry.daily_log.log_date|date:"d/m/Y" }}</td>
+                <td>{{ row.entry.description_snapshot|default:"-" }}</td>
+                <td>{% if row.entry.location %}{{ row.entry.location.code }} — {{ row.entry.location.name }}{% else %}-{% endif %}</td>
+                <td>{{ row.entry.quantity|br_decimal:3 }} {{ row.entry.unit_snapshot }}</td>
+                <td class="errors">
+                  {% for reason in row.reasons %}
+                    <div>{{ reason }}</div>
+                  {% endfor %}
+                </td>
+                <td>
+                  <a href="{% url 'rdo:daily_log_detail' row.entry.daily_log_id %}">Abrir RDO</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+
+    {% if preview.already_imported %}
+      <div class="card">
+        <h2>Apontamentos ja importados anteriormente</h2>
+        <p class="muted">Estes apontamentos ja possuem rastreabilidade vinculada a uma medicao ativa e nao serao duplicados.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Data RDO</th>
+              <th>Item</th>
+              <th>Local</th>
+              <th>Quantidade</th>
+              <th>Medicao vinculada</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview.already_imported %}
+              <tr>
+                <td>
+                  <a href="{% url 'rdo:daily_log_detail' row.entry.daily_log_id %}">
+                    {{ row.entry.daily_log.log_date|date:"d/m/Y" }}
+                  </a>
+                </td>
+                <td>
+                  {% if row.entry.item %}
+                    {{ row.entry.item.eap_code }} — {{ row.entry.item.description }}
+                  {% else %}
+                    {{ row.entry.description_snapshot|default:"-" }}
+                  {% endif %}
+                </td>
+                <td>{% if row.entry.location %}{{ row.entry.location.code }} — {{ row.entry.location.name }}{% else %}-{% endif %}</td>
+                <td>{{ row.entry.quantity|br_decimal:3 }} {{ row.entry.unit_snapshot }}</td>
+                <td>
+                  <a href="{% url 'billing:measurement_detail' row.import_info.period_id %}">
+                    Medicao {{ row.import_info.period_number }} ({{ row.import_info.workflow_status }})
+                  </a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  {% endif %}
+
+  <script>
+    (function () {
+      const selectAllBtn = document.getElementById("rdo-select-all");
+      const deselectAllBtn = document.getElementById("rdo-deselect-all");
+      function setAll(checked) {
+        document.querySelectorAll(".rdo-group-checkbox").forEach(function (el) {
+          el.checked = checked;
+        });
+      }
+      if (selectAllBtn) selectAllBtn.addEventListener("click", function () { setAll(true); });
+      if (deselectAllBtn) deselectAllBtn.addEventListener("click", function () { setAll(false); });
+    })();
+  </script>
+{% endblock %}
