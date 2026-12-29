@@ -7,6 +7,7 @@ app_name = "billing"
 urlpatterns = [
     path("", views.home_view, name="home"),
     path("projects/", views.project_list_view, name="project_list"),
+    path("receivables/", views.receivables_list_view, name="receivables"),
     path("projects/<int:project_id>/", views.project_detail_view, name="project_detail"),
     path(
         "projects/<int:project_id>/predefined-environments/",

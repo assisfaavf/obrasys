@@ -303,7 +303,7 @@ tbody tr:hover > td.cell-excess { background: #fee2e2; }
   background: #e4f1ea;
 }
 
-.module-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
+.module-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
 .module {
   display: flex;
   flex-direction: column;
@@ -321,6 +321,7 @@ a.module:hover { border-color: var(--module-accent); color: var(--ink); }
 .module h2, .module p { margin: 0; }
 .module p { color: var(--muted); }
 .module-works { --module-accent: #155b43; --module-surface: #e4f1ea; }
+.module-finance { --module-accent: #6b46c1; --module-surface: #f0ebfa; }
 .module-stock { --module-accent: #245680; --module-surface: #e7f0fa; }
 .module-admin { --module-accent: #883e32; --module-surface: #faeae5; }
 .module-solar { --module-accent: #8a5306; --module-surface: #fff1d1; }

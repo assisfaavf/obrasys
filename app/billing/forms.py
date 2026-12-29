@@ -66,16 +66,24 @@ class MeasurementPeriodForm(forms.ModelForm):
 
     class Meta:
         model = MeasurementPeriod
-        fields = ["ref_month", "start_date", "end_date", "notes"]
+        fields = ["ref_month", "start_date", "end_date", "due_date", "notes"]
         widgets = {
             "start_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "end_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "due_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
+        }
+        labels = {
+            "start_date": "Data inicial",
+            "end_date": "Data final",
+            "due_date": "Data de vencimento",
+            "notes": "Notas",
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["ref_month"].label = "Mes de referencia"
+        self.fields["due_date"].required = False
         value = self.initial.get("ref_month")
         if value is None and getattr(self.instance, "pk", None):
             value = self.instance.ref_month
@@ -93,6 +101,22 @@ class MeasurementPeriodForm(forms.ModelForm):
         if start_date and end_date and end_date < start_date:
             self.add_error("end_date", "Data final deve ser maior ou igual a data inicial.")
         return cleaned_data
+
+
+class MeasurementDueDateForm(forms.ModelForm):
+    class Meta:
+        model = MeasurementPeriod
+        fields = ["due_date"]
+        widgets = {
+            "due_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+        }
+        labels = {
+            "due_date": "Data de vencimento",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["due_date"].required = False
 
 
 class MeasurementLineForm(forms.ModelForm):
