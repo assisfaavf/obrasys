@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 
+from billing.services.project_dashboard import build_project_executive_dashboard
 from core.forms import ProjectLocationTemplateForm
 from core.models import Project
 from core.permissions import ensure_project_access, filter_projects_for_user, rbac_required
@@ -63,6 +64,12 @@ def project_detail_view(request, project_id: int):
 
     periods = project.measurement_periods.all().order_by("number")
     locations = project.locations.all().order_by("order_index", "code")
+    dashboard = build_project_executive_dashboard(
+        project,
+        include_billing=request.user.has_perm("billing.view_measurementperiod"),
+        include_stock=request.user.has_perm("stock.view_stockbalance"),
+        include_rdo=request.user.has_perm("rdo.view_dailyworklog"),
+    )
     sienge_template_available = True
     sienge_template_error = ""
     try:
@@ -77,6 +84,7 @@ def project_detail_view(request, project_id: int):
             "project": project,
             "periods": periods,
             "locations": locations,
+            "dashboard": dashboard,
             "template_form": template_form,
             "sienge_template_available": sienge_template_available,
             "sienge_template_error": sienge_template_error,

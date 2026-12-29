@@ -61,6 +61,41 @@ a:hover { color: #0c3c2b; }
 .auth-field input { width: 100%; padding: 0.52rem 0.65rem; }
 .auth-actions { margin-top: 0.35rem; }
 .auth-actions .button.primary { width: 100%; padding: 0.6rem 1rem; }
+
+.dashboard-section { margin: 1.5rem 0 2rem; }
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1.25rem;
+}
+.kpi-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--green);
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.kpi-card-warning { border-top-color: #b7791f; }
+.kpi-card-danger { border-top-color: #9b262d; }
+.kpi-label { font-size: 0.85rem; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.02em; }
+.kpi-value { font-size: 1.55rem; line-height: 1.15; color: var(--ink); }
+.kpi-meta { margin: 0; font-size: 0.88rem; color: var(--muted); line-height: 1.45; }
+.kpi-progress { height: 7px; border-radius: 999px; background: #e3ebe7; overflow: hidden; }
+.kpi-progress-bar { height: 100%; background: var(--green); border-radius: 999px; }
+.kpi-progress-finance { background: #2b6cb0; }
+.status-pill {
+  display: inline-block;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.status-pill-warning { background: #fff3dc; color: #8c5209; }
+.status-pill-danger { background: #ffebee; color: #9b262d; }
 .skip-link { position: absolute; left: 1rem; top: 0; padding: 0.5rem 0.75rem; background: var(--paper); transform: translateY(-120%); }
 .skip-link:focus { transform: none; z-index: 5; }
 

@@ -1,4 +1,5 @@
 {% extends "billing/base.html" %}
+{% load billing_format %}
 
 {% block title %}{{ project.name }} | Obrasys{% endblock %}
 
@@ -33,6 +34,191 @@
       {% endif %}
     {% endif %}
   </div>
+
+  {% if dashboard.has_any_section %}
+    <section class="dashboard-section" aria-labelledby="painel-executivo">
+      <h2 id="painel-executivo">Painel executivo da obra</h2>
+      <div class="kpi-grid">
+        {% if dashboard.include_billing %}
+          <article class="kpi-card">
+            <span class="kpi-label">Avan&ccedil;o f&iacute;sico-financeiro</span>
+            <strong class="kpi-value">{{ dashboard.billing.executed_percent|br_decimal:2 }}%</strong>
+            <div class="kpi-progress" aria-hidden="true">
+              <div class="kpi-progress-bar" style="width: {{ dashboard.billing.executed_percent|stringformat:'f' }}%;"></div>
+            </div>
+            <p class="kpi-meta">
+              Executado: <strong>{{ dashboard.billing.executed_total|br_money }}</strong><br>
+              Contratado: {{ dashboard.billing.contracted_total|br_money }} &middot; Saldo: {{ dashboard.billing.remaining_contracted_total|br_money }}
+            </p>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">Faturado vs. Recebido</span>
+            <strong class="kpi-value">{{ dashboard.billing.received_total|br_money }}</strong>
+            <div class="kpi-progress" aria-hidden="true">
+              <div class="kpi-progress-bar kpi-progress-finance" style="width: {{ dashboard.billing.received_percent|stringformat:'f' }}%;"></div>
+            </div>
+            <p class="kpi-meta">
+              Faturado: <strong>{{ dashboard.billing.billed_total|br_money }}</strong> ({{ dashboard.billing.received_percent|br_decimal:1 }}% recebido)<br>
+              A receber: {{ dashboard.billing.receivable_total|br_money }} &middot; {{ dashboard.billing.billed_periods }} fechada(s), {{ dashboard.billing.draft_periods }} rascunho(s)
+            </p>
+          </article>
+
+          <article class="kpi-card{% if dashboard.billing.exceeded_items_count %} kpi-card-danger{% elif dashboard.billing.near_limit_items_count %} kpi-card-warning{% endif %}">
+            <span class="kpi-label">Alerta de excedentes</span>
+            <strong class="kpi-value">{{ dashboard.billing.exceeded_items_count }}</strong>
+            <p class="kpi-meta">
+              {% if dashboard.billing.exceeded_items_count or dashboard.billing.near_limit_items_count %}
+                {{ dashboard.billing.exceeded_items_count }} item(ns) acima de 100%<br>
+                {{ dashboard.billing.near_limit_items_count }} item(ns) pr&oacute;ximos (&ge; 85%)
+              {% else %}
+                Nenhum item pr&oacute;ximo ou acima do contratado.<br>
+                {{ dashboard.billing.active_items_count }} item(ns) ativos na EAP.
+              {% endif %}
+            </p>
+          </article>
+        {% endif %}
+
+        {% if dashboard.include_stock %}
+          <article class="kpi-card{% if dashboard.stock.pending_count %} kpi-card-warning{% endif %}">
+            <span class="kpi-label">Pend&ecirc;ncias de estoque</span>
+            <strong class="kpi-value">{{ dashboard.stock.pending_count }}</strong>
+            <p class="kpi-meta">
+              {% if dashboard.stock.pending_count %}
+                Item(ns) aguardando concilia&ccedil;&atilde;o com a medi&ccedil;&atilde;o.<br>
+                <a href="{% url 'stock:project_stock' project.id %}">Resolver no estoque da obra &rarr;</a>
+              {% else %}
+                Integra&ccedil;&atilde;o de estoque das medi&ccedil;&otilde;es em dia.
+              {% endif %}
+            </p>
+          </article>
+        {% endif %}
+
+        {% if dashboard.include_rdo %}
+          <article class="kpi-card">
+            <span class="kpi-label">Di&aacute;rios de obra (RDO)</span>
+            <strong class="kpi-value">{{ dashboard.rdo.total_count }}</strong>
+            <p class="kpi-meta">
+              {% if dashboard.rdo.latest_log %}
+                &Uacute;ltimo RDO: <strong>{{ dashboard.rdo.latest_log.log_date|date:"d/m/Y" }}</strong><br>
+                Respons&aacute;vel: {{ dashboard.rdo.latest_log.responsible_name|default:"-" }}
+              {% else %}
+                Nenhum RDO registrado ainda.{% if perms.rdo.add_dailyworklog %}<br>
+                <a href="{% url 'rdo:daily_log_new' project.id %}">Registrar primeiro RDO &rarr;</a>{% endif %}
+              {% endif %}
+            </p>
+          </article>
+        {% endif %}
+      </div>
+
+      {% if dashboard.include_billing and dashboard.billing.alert_items %}
+        <div class="card">
+          <h3>Itens pr&oacute;ximos ou acima de 100% (alerta de excedente)</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>EAP</th>
+                  <th>Descri&ccedil;&atilde;o</th>
+                  <th>Contratado</th>
+                  <th>Medido</th>
+                  <th>Excedente</th>
+                  <th>% Execu&ccedil;&atilde;o</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for item in dashboard.billing.alert_items %}
+                  <tr>
+                    <td>{{ item.eap_code }}</td>
+                    <td>{{ item.description }}</td>
+                    <td>{{ item.qty_contracted|br_decimal:2 }} {{ item.unit_code }}</td>
+                    <td>{{ item.measured_qty|br_decimal:2 }} {{ item.unit_code }}</td>
+                    <td>{% if item.excess_qty > 0 %}<span class="errors">{{ item.excess_qty|br_decimal:2 }} {{ item.unit_code }}</span>{% else %}-{% endif %}</td>
+                    <td><strong>{{ item.percent|br_decimal:1 }}%</strong></td>
+                    <td>
+                      {% if item.is_exceeded %}
+                        <span class="status-pill status-pill-danger">Excedido</span>
+                      {% else %}
+                        <span class="status-pill status-pill-warning">Pr&oacute;ximo do limite</span>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if dashboard.include_stock and dashboard.stock.pending_items %}
+        <div class="card">
+          <h3>Pend&ecirc;ncias de estoque das medi&ccedil;&otilde;es</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Medi&ccedil;&atilde;o</th>
+                  <th>Item</th>
+                  <th>Motivo da pend&ecirc;ncia</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for posting in dashboard.stock.pending_items %}
+                  <tr>
+                    <td>
+                      {% if perms.billing.view_measurementperiod %}
+                        <a href="{% url 'billing:measurement_detail' posting.line.period_id %}">Medi&ccedil;&atilde;o {{ posting.line.period.number }}</a>
+                      {% else %}
+                        Medi&ccedil;&atilde;o {{ posting.line.period.number }}
+                      {% endif %}
+                    </td>
+                    <td>{{ posting.line.item|default:posting.line.extra_description }}</td>
+                    <td>{{ posting.pending_reason }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p><a href="{% url 'stock:project_stock' project.id %}">Abrir estoque da obra para conciliar &rarr;</a></p>
+        </div>
+      {% endif %}
+
+      {% if dashboard.include_rdo and dashboard.rdo.recent_logs %}
+        <div class="card">
+          <h3>&Uacute;ltimos Di&aacute;rios de Obra (RDO)</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Respons&aacute;vel</th>
+                  <th>Equipes</th>
+                  <th>Atividades</th>
+                  <th>Materiais</th>
+                  <th>Ocorr&ecirc;ncias</th>
+                  <th>A&ccedil;&otilde;es</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for log in dashboard.rdo.recent_logs %}
+                  <tr>
+                    <td>{{ log.log_date|date:"d/m/Y" }}</td>
+                    <td>{{ log.responsible_name|default:"-" }}</td>
+                    <td>{{ log.team_entries_count }}</td>
+                    <td>{{ log.activity_entries_count }}</td>
+                    <td>{{ log.material_entries_count }}</td>
+                    <td>{{ log.occurrences_count }}</td>
+                    <td><a href="{% url 'rdo:daily_log_detail' log.id %}">Abrir RDO</a></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
 
   {% if perms.core.change_project %}
     <div class="card">
