@@ -66,7 +66,7 @@
     {% block back_nav %}
       {% if request.resolver_match.url_name != 'home' and request.resolver_match.url_name != 'login' %}
         <div class="page-back-bar">
-          <a class="button page-back-button" href="{% url 'billing:home' %}" data-obrasys-back>&larr; Voltar</a>
+          <a class="button page-back-button" href="{% block back_url %}{% url 'billing:home' %}{% endblock %}" data-obrasys-back>&larr; Voltar</a>
         </div>
       {% endif %}
     {% endblock %}

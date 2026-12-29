@@ -1,5 +1,6 @@
 {% extends "billing/base.html" %}
 {% block title %}Saldo por almoxarifado · {{ project }}{% endblock %}
+{% block back_url %}{% url 'stock:project_stock' project.pk %}{% endblock %}
 {% block content %}
   <h1 id="saldo-por-almoxarifado">Saldo por almoxarifado</h1>
   <p>{{ project }} · <a href="{% url 'stock:project_stock' project.pk %}">Voltar ao estoque da obra</a></p>

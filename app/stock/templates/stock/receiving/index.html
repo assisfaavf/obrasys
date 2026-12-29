@@ -2,6 +2,7 @@
 {% load static %}
 
 {% block title %}Recebimento de materiais | Obrasys{% endblock %}
+{% block back_url %}{% if project %}{% url 'stock:project_stock' project.pk %}{% else %}{% url 'stock:reports_home' %}{% endif %}{% endblock %}
 
 {% block content %}
   <h1>Recebimento de materiais</h1>

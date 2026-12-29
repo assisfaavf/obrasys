@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 {% load stock_format %}
 {% block title %}{% if issue.is_withdrawal %}Retirada{% else %}Saída{% endif %} #{{ issue.pk }}{% endblock %}
+{% block back_url %}{{ issues_url }}{% endblock %}
 {% block content %}
   <h1>{% if issue.is_withdrawal %}Retirada{% else %}Saída{% endif %} #{{ issue.pk }}</h1>
   <p>{{ issue.location }}{% if issue.project_location %} · {{ issue.project_location }}{% endif %}{% if issue.discipline %} · {{ issue.discipline }}{% endif %}{% if issue.environment %} · {{ issue.environment }}{% endif %}</p>

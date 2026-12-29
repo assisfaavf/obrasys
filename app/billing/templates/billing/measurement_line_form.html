@@ -2,6 +2,7 @@
 {% load billing_format %}
 
 {% block title %}{{ title }}{% endblock %}
+{% block back_url %}{% url 'billing:measurement_detail' period.id %}{% endblock %}
 
 {% block content %}
   <style>
@@ -22,6 +23,16 @@
   </style>
   <h1>{{ title }}</h1>
   <p class="muted">Medicao {{ period.number }} - {{ period.project.name }}</p>
+  {% if excess_info %}
+    <div class="excess-alert-box" role="alert">
+      <strong>Excedente detectado neste material</strong>
+      <p>
+        Excedente: <strong>{{ excess_info.excess_qty|br_decimal:2 }}{% if line.item and line.item.unit %} {{ line.item.unit.code }}{% endif %}</strong> |
+        Total excedente: <strong>{{ excess_info.excess_value|br_money }}</strong>
+      </p>
+      <p><strong>Justificativa:</strong> {{ excess_info.justification|default:"-" }}</p>
+    </div>
+  {% endif %}
   {% if form %}
     <form method="post">
       {% csrf_token %}

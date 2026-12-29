@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 
 {% block title %}Ambientes predefinidos{% endblock %}
+{% block back_url %}{% url 'billing:project_detail' project.id %}{% endblock %}
 
 {% block content %}
   <h1>Ambientes predefinidos - {{ project.name }}</h1>

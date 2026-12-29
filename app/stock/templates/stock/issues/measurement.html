@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 {% load stock_format %}
 {% block title %}Saídas da medição {{ period.number }}{% endblock %}
+{% block back_url %}{% if perms.billing.view_measurementperiod %}{% url 'billing:measurement_detail' period.pk %}{% else %}{% url 'stock:project_stock' period.project_id %}{% endif %}{% endblock %}
 {% block content %}
   <h1>Saídas da medição {{ period.number }}</h1>
   <p>{{ period.project }} · <a href="{% url 'stock:project_stock' period.project_id %}">Voltar ao estoque da obra</a> · <a href="{% url 'billing:measurement_detail' period.pk %}">Abrir medição</a></p>

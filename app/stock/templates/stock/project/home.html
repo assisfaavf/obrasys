@@ -1,6 +1,7 @@
 {% extends "billing/base.html" %}
 {% load static %}
 {% block title %}Estoque da obra · {{ project }}{% endblock %}
+{% block back_url %}{% url 'billing:project_detail' project.pk %}{% endblock %}
 {% block content %}
   <h1>Estoque da obra</h1>
   <p>{{ project }} · <a href="{% url 'billing:project_detail' project.pk %}">Voltar à obra</a></p>

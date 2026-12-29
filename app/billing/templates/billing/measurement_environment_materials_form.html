@@ -2,6 +2,7 @@
 {% load static %}
 
 {% block title %}Adicionar materiais por ambiente{% endblock %}
+{% block back_url %}{% url 'billing:measurement_detail' period.id %}{% endblock %}
 
 {% block content %}
   <style>
