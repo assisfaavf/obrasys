@@ -1,8 +1,6 @@
 import csv
 import io
-import re
-import unicodedata
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from django.db import transaction
 
@@ -14,6 +12,14 @@ from catalog.models import (
     Unit,
 )
 from catalog.utils import strip_manufacturer_hint
+from utils.spreadsheets import (
+    MAX_IMPORT_BYTES,
+    MAX_IMPORT_ROWS,
+    decode_csv_bytes,
+    detect_csv_dialect,
+    normalize_spreadsheet_header,
+    parse_decimal_strict,
+)
 
 CANONICAL_FIELDS = (
     "eap_code",
@@ -35,8 +41,8 @@ HEADER_SYNONYMS = {
 
 PRICE_FIELDS = {"pu_material", "pu_labor"}
 IMPORT_TEMPLATE_NAME = "modelo_importacao_itens_contrato.csv"
-MAX_CSV_BYTES = 5 * 1024 * 1024
-MAX_CSV_ROWS = 10_000
+MAX_CSV_BYTES = MAX_IMPORT_BYTES
+MAX_CSV_ROWS = MAX_IMPORT_ROWS
 
 FIELD_MAX_LENGTHS = {
     "eap_code": 40,
@@ -52,73 +58,19 @@ DECIMAL_FIELD_LIMITS = {
 
 
 def normalize_header(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", (value or ""))
-    normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
-    normalized = normalized.upper().strip()
-    normalized = re.sub(r"[^A-Z0-9]+", " ", normalized)
-    normalized = re.sub(r"\s+", " ", normalized)
-    return normalized
+    return normalize_spreadsheet_header(value)
 
 
 def parse_decimal(raw_value: str, *, empty_is_zero: bool) -> Decimal:
-    value = (raw_value or "").strip()
-    if value == "":
-        if empty_is_zero:
-            return Decimal("0")
-        raise ValueError("valor vazio")
-
-    value = value.replace(" ", "").replace("\u00a0", "")
-    has_comma = "," in value
-    has_dot = "." in value
-
-    if has_comma and has_dot:
-        if value.rfind(",") > value.rfind("."):
-            integer_part, _, fractional_part = value.partition(",")
-            if "," in fractional_part or not re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+", integer_part):
-                raise ValueError(f"valor numerico invalido: {raw_value!r}")
-            value = f"{integer_part.replace('.', '')}.{fractional_part}"
-        else:
-            integer_part, _, fractional_part = value.partition(".")
-            if "." in fractional_part or not re.fullmatch(r"-?\d{1,3}(?:,\d{3})+", integer_part):
-                raise ValueError(f"valor numerico invalido: {raw_value!r}")
-            value = f"{integer_part.replace(',', '')}.{fractional_part}"
-    elif has_comma:
-        if value.count(",") > 1:
-            if not re.fullmatch(r"-?\d{1,3}(?:,\d{3})+", value):
-                raise ValueError(f"valor numerico invalido: {raw_value!r}")
-            value = value.replace(",", "")
-        else:
-            value = value.replace(",", ".")
-    elif has_dot:
-        if value.count(".") > 1:
-            if not re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+", value):
-                raise ValueError(f"valor numerico invalido: {raw_value!r}")
-            value = value.replace(".", "")
-
-    if not re.fullmatch(r"-?\d+(?:\.\d+)?", value):
-        raise ValueError(f"valor numerico invalido: {raw_value!r}")
-
-    try:
-        return Decimal(value)
-    except InvalidOperation as exc:
-        raise ValueError(f"valor numerico invalido: {raw_value!r}") from exc
+    return parse_decimal_strict(raw_value, empty_is_zero=empty_is_zero)
 
 
 def _decode_csv_content(csv_content: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-8"):
-        try:
-            return csv_content.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return csv_content.decode("latin-1")
+    return decode_csv_bytes(csv_content)
 
 
 def _detect_dialect(csv_text: str) -> csv.Dialect:
-    sample = csv_text[:4096]
-    try:
-        return csv.Sniffer().sniff(sample, delimiters=",;")
-    except csv.Error:
-        return csv.get_dialect("excel")
+    return detect_csv_dialect(csv_text)
 
 
 def _build_field_mapping(fieldnames: list[str]) -> tuple[dict[str, str], list[str]]:

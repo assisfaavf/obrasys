@@ -1,0 +1,14 @@
+.measurement-item-select {
+  display: block;
+  width: min(100%, 56rem);
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.measurement-item-select option {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

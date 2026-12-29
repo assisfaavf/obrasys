@@ -6,6 +6,12 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from core.models import LocationTemplate, Project, ProjectLocation, ProjectStage
+from utils.spreadsheets import (
+    MAX_IMPORT_ROWS,
+    decode_csv_bytes,
+    detect_csv_dialect,
+    read_csv_bytes_bounded,
+)
 
 STAGE_CSV_REQUIRED_FIELDS = ("code", "name")
 STAGE_CSV_OPTIONAL_FIELDS = ("order_index", "is_active")
@@ -26,20 +32,11 @@ def resolve_project_stage(project: Project, eap_code) -> ProjectStage | None:
 
 
 def _decode_csv_content(csv_content: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
-        try:
-            return csv_content.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    raise ValueError("nao foi possivel decodificar o CSV")
+    return decode_csv_bytes(csv_content)
 
 
 def _detect_csv_dialect(csv_text: str) -> csv.Dialect:
-    sample = csv_text[:4096]
-    try:
-        return csv.Sniffer().sniff(sample, delimiters=",;")
-    except csv.Error:
-        return csv.get_dialect("excel")
+    return detect_csv_dialect(csv_text)
 
 
 def _normalize_stage_csv_header(value: str) -> str:
@@ -49,11 +46,7 @@ def _normalize_stage_csv_header(value: str) -> str:
 
 
 def _read_csv_file(csv_file) -> bytes:
-    if isinstance(csv_file, bytes):
-        return csv_file
-    if isinstance(csv_file, str):
-        return csv_file.encode("utf-8")
-    return csv_file.read()
+    return read_csv_bytes_bounded(csv_file)
 
 
 def _parse_stage_bool(raw_value) -> bool:
@@ -110,6 +103,14 @@ def import_project_stages_from_csv(csv_file, project: Project) -> dict:
         return result
 
     for line_number, row in enumerate(reader, start=2):
+        if result["total"] >= MAX_IMPORT_ROWS:
+            result["errors"].append(
+                {
+                    "line": line_number,
+                    "error": f"Planilha excede o limite de {MAX_IMPORT_ROWS} linhas.",
+                }
+            )
+            break
         result["total"] += 1
         code = (row.get(field_mapping["code"]) or "").strip()
         name = (row.get(field_mapping["name"]) or "").strip()
