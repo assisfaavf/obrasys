@@ -2,7 +2,7 @@ from datetime import date
 
 from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
 from django.db.models.functions import Coalesce
-from rest_framework import viewsets
+from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from billing.models import MeasurementLine, MeasurementPeriod, MeasurementSettlement
 from catalog.models import BudgetItem
 from core.models import Project, ProjectLocation, ProjectStage
+from core.permissions import filter_projects_for_user
 from rdo.models import (
     DailyWorkActivityEntry,
     DailyWorkLog,
@@ -80,11 +81,24 @@ def _subquery_count(model, fk_field: str):
     )
 
 
+class HasRBACViewPermission(permissions.BasePermission):
+    def has_permission(self, request, view) -> bool:
+        user = request.user
+        if not (user and user.is_authenticated and user.is_staff):
+            return False
+        required_perm = getattr(view, "required_view_permission", None)
+        if not required_perm:
+            return True
+        return user.has_perm(required_perm)
+
+
 class ProjectViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProjectSerializer
+    permission_classes = [HasRBACViewPermission]
+    required_view_permission = "core.view_project"
 
     def get_queryset(self):
-        return (
+        return filter_projects_for_user(
             Project.objects.select_related("client", "location_template")
             .annotate(
                 locations_count=_subquery_count(ProjectLocation, "project_id"),
@@ -92,18 +106,25 @@ class ProjectViewSet(viewsets.ReadOnlyModelViewSet):
                 measurement_periods_count=_subquery_count(MeasurementPeriod, "project_id"),
                 daily_work_logs_count=_subquery_count(DailyWorkLog, "project_id"),
             )
-            .order_by("name", "id")
+            .order_by("name", "id"),
+            self.request.user,
         )
 
 
 class BudgetItemViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = BudgetItemSerializer
+    permission_classes = [HasRBACViewPermission]
+    required_view_permission = "catalog.view_budgetitem"
 
     def get_queryset(self):
-        queryset = BudgetItem.objects.select_related("project", "unit", "discipline").order_by(
+        queryset = filter_projects_for_user(
+            BudgetItem.objects.select_related("project", "unit", "discipline").order_by(
+                "project_id",
+                "eap_code",
+                "id",
+            ),
+            self.request.user,
             "project_id",
-            "eap_code",
-            "id",
         )
         project_id = _parse_int_query_param(self.request, "project")
         if project_id is not None:
@@ -117,9 +138,15 @@ class BudgetItemViewSet(viewsets.ReadOnlyModelViewSet):
 
 class ProjectStageViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProjectStageSerializer
+    permission_classes = [HasRBACViewPermission]
+    required_view_permission = "core.view_projectstage"
 
     def get_queryset(self):
-        queryset = ProjectStage.objects.select_related("project").order_by("project_id", "order_index", "code", "id")
+        queryset = filter_projects_for_user(
+            ProjectStage.objects.select_related("project").order_by("project_id", "order_index", "code", "id"),
+            self.request.user,
+            "project_id",
+        )
         project_id = _parse_int_query_param(self.request, "project")
         if project_id is not None:
             queryset = queryset.filter(project_id=project_id)
@@ -132,15 +159,19 @@ class ProjectStageViewSet(viewsets.ReadOnlyModelViewSet):
 
 class MeasurementPeriodViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = MeasurementPeriodSerializer
+    permission_classes = [HasRBACViewPermission]
+    required_view_permission = "billing.view_measurementperiod"
 
     def get_queryset(self):
-        queryset = (
+        queryset = filter_projects_for_user(
             MeasurementPeriod.objects.select_related("project", "project__client")
             .annotate(
                 lines_count=_subquery_count(MeasurementLine, "period_id"),
                 settlements_count=_subquery_count(MeasurementSettlement, "period_id"),
             )
-            .order_by("project_id", "number", "id")
+            .order_by("project_id", "number", "id"),
+            self.request.user,
+            "project_id",
         )
         project_id = _parse_int_query_param(self.request, "project")
         if project_id is not None:
@@ -160,9 +191,11 @@ class MeasurementPeriodViewSet(viewsets.ReadOnlyModelViewSet):
 
 class DailyWorkLogViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = DailyWorkLogSerializer
+    permission_classes = [HasRBACViewPermission]
+    required_view_permission = "rdo.view_dailyworklog"
 
     def get_queryset(self):
-        queryset = (
+        queryset = filter_projects_for_user(
             DailyWorkLog.objects.select_related("project", "project__client", "created_by")
             .annotate(
                 team_entries_count=_subquery_count(DailyWorkTeamEntry, "daily_log_id"),
@@ -170,7 +203,9 @@ class DailyWorkLogViewSet(viewsets.ReadOnlyModelViewSet):
                 occurrences_count=_subquery_count(DailyWorkOccurrence, "daily_log_id"),
                 material_entries_count=_subquery_count(DailyWorkMaterialEntry, "daily_log_id"),
             )
-            .order_by("-log_date", "-id")
+            .order_by("-log_date", "-id"),
+            self.request.user,
+            "project_id",
         )
         project_id = _parse_int_query_param(self.request, "project")
         if project_id is not None:

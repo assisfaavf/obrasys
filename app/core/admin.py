@@ -6,7 +6,15 @@ from django.shortcuts import render
 from django.urls import path, reverse
 
 from core.forms import ProjectAdminForm, ProjectStageCsvImportForm
-from core.models import Client, LocationTemplate, LocationTemplateItem, Project, ProjectLocation, ProjectStage
+from core.models import (
+    Client,
+    LocationTemplate,
+    LocationTemplateItem,
+    Project,
+    ProjectLocation,
+    ProjectMembership,
+    ProjectStage,
+)
 from core.services import apply_location_template_to_project, import_project_stages_from_csv
 
 
@@ -16,6 +24,12 @@ class ClientAdmin(admin.ModelAdmin):
     search_fields = ("name", "document", "email", "phone")
 
 
+class ProjectMembershipInline(admin.TabularInline):
+    model = ProjectMembership
+    extra = 0
+    autocomplete_fields = ("user",)
+
+
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
     form = ProjectAdminForm
@@ -23,6 +37,7 @@ class ProjectAdmin(admin.ModelAdmin):
     list_display = ("name", "status", "client", "location_template", "start_date", "planned_end_date")
     list_filter = ("status", "client", "location_template")
     search_fields = ("name", "client__name")
+    inlines = (ProjectMembershipInline,)
 
     def response_add(self, request, obj, post_url_continue=None):
         if "_apply_location_template" in request.POST:
@@ -133,3 +148,12 @@ class LocationTemplateItemAdmin(admin.ModelAdmin):
     list_filter = ("template",)
     search_fields = ("template__name", "code", "name")
     ordering = ("template", "order_index", "code")
+
+
+@admin.register(ProjectMembership)
+class ProjectMembershipAdmin(admin.ModelAdmin):
+    list_display = ("user", "project", "created_at")
+    list_filter = ("project",)
+    search_fields = ("user__username", "user__email", "project__name")
+    autocomplete_fields = ("user", "project")
+    ordering = ("project__name", "user__username")

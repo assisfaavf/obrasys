@@ -1,7 +1,7 @@
-from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
 from django.shortcuts import render
 
+from core.permissions import rbac_required
 from stock.models import Material, StockLocation, StockMovementType
 from stock.stock_reports import (
     get_stock_by_location_report,
@@ -12,7 +12,7 @@ from stock.stock_reports import (
 )
 
 
-@staff_member_required
+@rbac_required("stock.view_stockbalance")
 def stock_reports_home_view(request):
     context = {
         "summary": get_stock_summary_report(_filters(request)),
@@ -20,7 +20,7 @@ def stock_reports_home_view(request):
     return render(request, "stock/reports/home.html", context)
 
 
-@staff_member_required
+@rbac_required("stock.view_stockbalance")
 def stock_by_location_report_view(request):
     filters = _filters(request)
     context = {
@@ -31,7 +31,7 @@ def stock_by_location_report_view(request):
     return render(request, "stock/reports/by_location.html", context)
 
 
-@staff_member_required
+@rbac_required("stock.view_stockbalance")
 def stock_by_material_report_view(request):
     filters = _filters(request)
     context = {
@@ -42,7 +42,7 @@ def stock_by_material_report_view(request):
     return render(request, "stock/reports/by_material.html", context)
 
 
-@staff_member_required
+@rbac_required("stock.view_stockbalance")
 def stock_matrix_report_view(request):
     filters = _filters(request)
     context = {
@@ -56,7 +56,7 @@ def stock_matrix_report_view(request):
 MOVEMENTS_PER_PAGE = 100
 
 
-@staff_member_required
+@rbac_required("stock.view_stockmovement")
 def stock_movements_report_view(request):
     filters = _filters(request)
     query_params = request.GET.copy()

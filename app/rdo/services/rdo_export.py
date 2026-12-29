@@ -345,7 +345,7 @@ def fill_daily_log_sheet(workbook, daily_log: DailyWorkLog) -> None:
         _write(ws, row, 5, _join_parts(entry.quantity, entry.unit_snapshot))
 
 
-def generate_rdo_xlsx(daily_log_id: int):
+def generate_rdo_xlsx(daily_log_id: int, *, created_by=None):
     daily_log = (
         DailyWorkLog.objects.select_related("project", "project__client", "project__work_order_info")
         .prefetch_related(
@@ -386,6 +386,7 @@ def generate_rdo_xlsx(daily_log_id: int):
             file_path="",
             status=ExportStatus.ERROR,
             error_message=f"[rdo_xlsx] {exc}",
+            created_by=created_by,
             summary_json={
                 "daily_log_id": daily_log.id,
                 "log_date": daily_log.log_date.isoformat(),
@@ -400,6 +401,7 @@ def generate_rdo_xlsx(daily_log_id: int):
         export_type=ExportType.RDO_XLSX,
         file_path=relative_file_path,
         status=ExportStatus.OK,
+        created_by=created_by,
         summary_json={
             "daily_log_id": daily_log.id,
             "log_date": daily_log.log_date.isoformat(),

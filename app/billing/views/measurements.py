@@ -1,8 +1,7 @@
 from decimal import Decimal
 
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Max
 from django.shortcuts import get_object_or_404, redirect, render
@@ -38,15 +37,17 @@ from billing.views.helpers import (
     _build_additional_materials_map,
 )
 from core.models import Project
+from core.permissions import ensure_project_access, rbac_required
 from exports.models import ExportStatus
 from pricing.models import AdjustmentApplyTo
 from stock.models import MeasurementStockPosting
 from utils.paths import get_template_path
 
 
-@staff_member_required
+@rbac_required("billing.add_measurementperiod")
 def measurement_new_view(request, project_id: int):
     project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
 
     if request.method == "POST":
         form = MeasurementPeriodForm(request.POST)
@@ -82,6 +83,21 @@ def _handle_measurement_detail_post(request, period: MeasurementPeriod, *, is_dr
     import billing.views as billing_views
 
     action = request.POST.get("action")
+
+    if action == "add_settlement":
+        if not request.user.has_perm("billing.add_measurementsettlement"):
+            raise PermissionDenied("Você não possui permissão para registrar pagamentos/abatimentos.")
+    elif action in {
+        "update_period",
+        "add_contracted",
+        "add_supply",
+        "add_extra",
+        "finalize",
+        "recalc",
+        *WORKFLOW_ACTIONS.keys(),
+    }:
+        if not request.user.has_perm("billing.change_measurementperiod"):
+            raise PermissionDenied("Você não possui permissão para alterar esta medição.")
 
     if action == "update_period":
         if not is_draft:
@@ -152,8 +168,14 @@ def _handle_measurement_detail_post(request, period: MeasurementPeriod, *, is_dr
             for message in exc.messages:
                 messages.error(request, message)
         else:
-            snapshot_export, _ = billing_views.generate_sienge_snapshot(finalized_period.id)
-            master_export, _ = billing_views.generate_sienge_master(finalized_period.project_id)
+            snapshot_export, _ = billing_views.generate_sienge_snapshot(
+                finalized_period.id,
+                created_by=request.user,
+            )
+            master_export, _ = billing_views.generate_sienge_master(
+                finalized_period.project_id,
+                created_by=request.user,
+            )
             messages.success(request, "Mediacao finalizada com sucesso.")
             if snapshot_export.status != ExportStatus.OK:
                 messages.warning(
@@ -214,11 +236,12 @@ def _handle_measurement_detail_post(request, period: MeasurementPeriod, *, is_dr
     return None
 
 
-@staff_member_required
+@rbac_required("billing.view_measurementperiod")
 def measurement_detail_view(request, measurement_id: int):
     import billing.views as billing_views
 
     period = get_object_or_404(MeasurementPeriod.objects.select_related("project"), pk=measurement_id)
+    ensure_project_access(request.user, period.project)
     is_draft = period.workflow_status == WorkflowStatus.DRAFT
     boletim_template_available = True
     boletim_template_error = ""

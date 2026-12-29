@@ -15,10 +15,10 @@ from rdo.models import DailyWorkLog
 class ApiReadOnlyTests(TestCase):
     def setUp(self):
         self.api_client = APIClient()
-        self.user = get_user_model().objects.create_user(
+        self.user = get_user_model().objects.create_superuser(
             username="staff",
+            email="staff@example.com",
             password="secret",
-            is_staff=True,
         )
         self.client_record = Client.objects.create(name="Cliente API")
         self.project = Project.objects.create(name="Obra API", client=self.client_record)

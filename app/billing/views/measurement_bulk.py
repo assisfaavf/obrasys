@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import DecimalField, ExpressionWrapper, F, Sum, Value
@@ -24,6 +23,7 @@ from billing.models import (
 from billing.services.measurement_calc import _format_br_decimal, get_items_cumulative_map
 from billing.services.measurement_lines import add_or_merge_contracted_line
 from billing.views.helpers import _parse_positive_int
+from core.permissions import ensure_project_access, rbac_required
 
 
 def _build_bulk_item_balance_meta(period: MeasurementPeriod, items) -> dict[str, dict[str, str]]:
@@ -105,11 +105,12 @@ def _validate_bulk_excess_requirements(
     return all_valid
 
 
-@staff_member_required
+@rbac_required("billing.add_measurementline")
 def measurement_bulk_materials_add_view(request, measurement_id: int):
     import billing.views as billing_views
 
     period = get_object_or_404(MeasurementPeriod.objects.select_related("project"), pk=measurement_id)
+    ensure_project_access(request.user, period.project)
 
     if period.workflow_status != WorkflowStatus.DRAFT:
         messages.error(request, "Periodo nao esta em DRAFT.")
@@ -174,11 +175,12 @@ def measurement_bulk_materials_add_view(request, measurement_id: int):
     )
 
 
-@staff_member_required
+@rbac_required("billing.add_measurementline")
 def measurement_environment_materials_add_view(request, measurement_id: int):
     import billing.views as billing_views
 
     period = get_object_or_404(MeasurementPeriod.objects.select_related("project"), pk=measurement_id)
+    ensure_project_access(request.user, period.project)
 
     if period.workflow_status != WorkflowStatus.DRAFT:
         messages.error(request, "Periodo nao esta em DRAFT.")
