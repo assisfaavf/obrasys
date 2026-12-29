@@ -443,6 +443,30 @@ class StockPerformanceRegressionTests(TestCase):
         self.assertEqual(forms[1]["new_material_category"].value(), "PVC")
         self.assertEqual(forms[1]["new_material_brand"].value(), "AMANCO")
 
+    def test_material_classifier_handles_real_brazilian_nfe_abbreviations_and_suppliers(self):
+        cases = [
+            ("TEE p/ Gas 20 - 20 - 20mm", "UN", "ASTRA S/A. INDUSTRIA E COMERCIO", "un", "Tê", "Gás", "ASTRA"),
+            ("MEDID GAS G0.6 BSP 1/2\"", "PC", "LAO INDUSTRIA LTDA.", "un", "Medidor", "Gás", "LAO"),
+            ("BASE REG DE GAVETA 1 DN25-B", "PEÇ", "Dexco S.A.", "un", "Registro", "Hidrossanitário", "DECA"),
+            ("TORN DE BOIA 11/2 DN40-B", "PEÇ", "Dexco S.A.", "un", "Torneira", "Louças e Metais", "DECA"),
+            ("ELETR.PRE.ZINC.LEVE 3/4'C/RL-TP", "BRS", "ELECON INDUSTRIA E COMERCIO LTDA", "vr", "Eletroduto", "Ferro Galvanizado", "ELECON"),
+            ("CONDULETE EM ALUMINIO TIPO E DE 3/4", "UN", "TRAMONTINA ELETRIK S.A.", "un", "Condulete", "Elétrica", "TRAMONTINA"),
+            ("JOEL 90 SOLD C/BUC LAT RE 25x1/2 TIG", "UN", "M. A. FROTA & CIA LTDA", "un", "Joelho", "PVC", ""),
+            ("ADAPT SOLD CURT C/B. ROSC 32x1\" TIGR", "UN", "M. A. FROTA & CIA LTDA", "un", "Adaptador", "PVC", "TIGRE"),
+            ("TE 90 AQUATHERM 35 X 28", "UN", "M. A. FROTA & CIA LTDA", "un", "Tê", "PVC", "TIGRE"),
+            ("JUNCAO SIMPLES DE 100x50 TIGRE", "UN", "M. A. FROTA & CIA LTDA", "un", "Junção", "Hidrossanitário", "TIGRE"),
+            ("CAP SR DE 50 MM TIGRE", "UN", "M. A. FROTA & CIA LTDA", "un", "Cap/Tampão", "PVC", "TIGRE"),
+            ("CAMPAINHA ELETRONICA BIVOLT 110/220V", "UN", "TRAMONTINA ELETRIK S.A.", "un", "Campainha", "Elétrica", "TRAMONTINA"),
+        ]
+        for desc, raw_unit, source, exp_unit, exp_type, exp_cat, exp_brand in cases:
+            with self.subTest(desc=desc):
+                res = infer_material_attributes(desc, raw_unit=raw_unit, source=source)
+                self.assertEqual(res["unit_code"], exp_unit)
+                self.assertEqual(res["item_type"], exp_type)
+                self.assertEqual(res["category"], exp_cat)
+                if exp_brand:
+                    self.assertEqual(res["brand"], exp_brand)
+
     def test_movements_report_hides_44_digit_nfe_key_in_display_but_keeps_db_audit(self):
         material = Material.objects.create(
             code="MOV-NOTE-1", name="Disjuntor Teste", unit=self.unit_un, project=self.project,

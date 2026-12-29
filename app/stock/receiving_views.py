@@ -198,6 +198,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
         inferred_new_materials = infer_new_material_suggestions(
             items,
             units=units_list,
+            source=receipt.source,
             known_brands=known_brands,
         )
 

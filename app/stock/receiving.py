@@ -186,14 +186,36 @@ def _normalize_size_tokens(tokens: list[str]) -> set[str]:
     return sizes
 
 
+WORD_SYNONYMS = {
+    "tee": "te",
+    "joel": "joelho",
+    "adapt": "adaptador",
+    "sold": "soldavel",
+    "rosc": "roscavel",
+    "curt": "curto",
+    "red": "reducao",
+    "esg": "esgoto",
+    "eletr": "eletroduto",
+    "reg": "registro",
+    "torn": "torneira",
+    "inter": "interruptor",
+    "medid": "medidor",
+    "monoc": "monocomando",
+    "chuv": "chuveiro",
+    "buc": "bucha",
+    "bols": "bolsa",
+}
+
+
 def _normalize_word_tokens(tokens: list[str], brand_words: frozenset[str]) -> set[str]:
     words = set()
     for token in tokens:
         if not token or not token.isalpha():
             continue
-        if token in MATCH_STOPWORDS or token in brand_words or len(token) <= 1:
+        canonical = WORD_SYNONYMS.get(token, token)
+        if canonical in MATCH_STOPWORDS or canonical in brand_words or len(canonical) <= 1:
             continue
-        words.add(token)
+        words.add(canonical)
     return words
 
 
@@ -368,6 +390,7 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
             inferred = infer_material_attributes(
                 item.description,
                 raw_unit=item.original_unit,
+                source=receipt.source,
                 known_brands=known_brands,
             )
             if inferred["brand"]:
@@ -389,6 +412,7 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
         item_inferred = infer_material_attributes(
             item.description,
             raw_unit=item.original_unit,
+            source=receipt.source,
             known_brands=known_brands,
         )
         item_type_cf = item_inferred["item_type"].casefold()
@@ -446,7 +470,7 @@ def suggest_materials_for_items(receipt, items, *, destination=None, materials=N
     return suggestions
 
 
-def infer_new_material_suggestions(items, *, units, known_brands=()) -> dict[int, dict[str, str]]:
+def infer_new_material_suggestions(items, *, units, source: str = "", known_brands=()) -> dict[int, dict[str, str]]:
     units_by_canonical = {}
     for unit in units:
         units_by_canonical.setdefault(canonical_unit_code(unit.code).casefold(), unit)
@@ -457,6 +481,7 @@ def infer_new_material_suggestions(items, *, units, known_brands=()) -> dict[int
         inferred = infer_material_attributes(
             item.description,
             raw_unit=item.original_unit,
+            source=source,
             known_brands=known_brands,
         )
         unit_obj = None
