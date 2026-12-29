@@ -557,7 +557,11 @@ class StockCoreTests(TestCase):
         from django.conf import settings
 
         legacy_calls = []
-        for models_file in Path(settings.BASE_DIR).glob("**/models.py"):
+        model_files = sorted(
+            set(Path(settings.BASE_DIR).glob("**/models.py"))
+            | set(Path(settings.BASE_DIR).glob("**/models/*.py"))
+        )
+        for models_file in model_files:
             tree = ast.parse(models_file.read_text(encoding="utf-8"), filename=str(models_file))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):

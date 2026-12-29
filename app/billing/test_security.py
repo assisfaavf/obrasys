@@ -1,9 +1,11 @@
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 
@@ -98,7 +100,15 @@ class BillingAndRdoSecurityTests(TestCase):
         )
         self.assertEqual(detail_response.status_code, 200)
         self.assertNotContains(detail_response, "additionalListEl.innerHTML")
-        self.assertContains(detail_response, "itemNode.textContent =")
+        self.assertContains(detail_response, "billing/measurement_detail.css")
+        self.assertContains(detail_response, "billing/measurement_detail.js")
+
+        detail_js_path = finders.find("billing/measurement_detail.js")
+        self.assertIsNotNone(detail_js_path)
+        detail_js_source = Path(detail_js_path).read_text(encoding="utf-8")
+        self.assertNotIn("additionalListEl.innerHTML", detail_js_source)
+        self.assertIn("itemNode.textContent =", detail_js_source)
+        self.assertIsNotNone(finders.find("billing/measurement_detail.css"))
 
         edit_response = self.client.get(
             reverse("billing:line_edit", args=[self.line.pk])
