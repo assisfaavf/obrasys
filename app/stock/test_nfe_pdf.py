@@ -11,7 +11,7 @@ from django.urls import reverse
 
 from core.models import Client, Project, ProjectMembership
 from stock.models import StockLocation, StockLocationType, StockReceipt, StockReceiptItem
-from stock.nfe_pdf import build_nfe_docx, extract_nfe_pdf_data
+from stock.nfe_pdf import build_nfe_docx, extract_nfe_pdf_data, generate_code128c_png
 
 
 KEY_PDF = "23261212345678000199550010000090011000090011"
@@ -26,6 +26,7 @@ FULL_NFE_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
         <serie>1</serie>
         <nNF>9001</nNF>
         <dhEmi>2026-12-20T14:30:00-03:00</dhEmi>
+        <dhSaiEnt>2026-12-20T15:00:00-03:00</dhSaiEnt>
         <tpNF>1</tpNF>
         <tpAmb>1</tpAmb>
       </ide>
@@ -56,7 +57,18 @@ FULL_NFE_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
           <CEP>62010140</CEP>
         </enderDest>
         <IE>068533993</IE>
+        <email>compras@spateeng.com</email>
       </dest>
+      <entrega>
+        <CNPJ>23471824000145</CNPJ>
+        <xNome>OBRA RESIDENCIAL PALATIUM</xNome>
+        <xLgr>Av. Deputado Joao Frederico</xLgr>
+        <nro>436</nro>
+        <xBairro>Parque Silvana</xBairro>
+        <xMun>Sobral</xMun>
+        <UF>CE</UF>
+        <CEP>62038110</CEP>
+      </entrega>
       <det nItem="1">
         <prod>
           <cProd>CAB-25</cProd>
@@ -67,24 +79,82 @@ FULL_NFE_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
           <qCom>100.0000</qCom>
           <vUnCom>2.5000</vUnCom>
           <vProd>250.00</vProd>
+          <vDesc>5.00</vDesc>
         </prod>
+        <imposto>
+          <ICMS>
+            <ICMS00>
+              <orig>0</orig>
+              <CST>00</CST>
+              <vBC>250.00</vBC>
+              <pICMS>18.00</pICMS>
+              <vICMS>45.00</vICMS>
+            </ICMS00>
+          </ICMS>
+          <IPI>
+            <IPITrib>
+              <CST>50</CST>
+              <pIPI>3.25</pIPI>
+              <vIPI>8.13</vIPI>
+            </IPITrib>
+          </IPI>
+          <ICMSUFDest>
+            <pFCPUFDest>0.00</pFCPUFDest>
+            <pICMSUFDest>20.00</pICMSUFDest>
+            <pICMSInterPart>100.00</pICMSInterPart>
+            <vFCPUFDest>0.00</vFCPUFDest>
+            <vICMSUFDest>12.50</vICMSUFDest>
+            <vICMSUFRemet>0.00</vICMSUFRemet>
+          </ICMSUFDest>
+        </imposto>
+        <infAdProd>Lote 2026-A</infAdProd>
       </det>
       <total>
         <ICMSTot>
+          <vBC>250.00</vBC>
           <vICMS>45.00</vICMS>
+          <vBCST>0.00</vBCST>
+          <vST>0.00</vST>
+          <vFCPUFDest>0.00</vFCPUFDest>
+          <vICMSUFDest>12.50</vICMSUFDest>
+          <vICMSUFRemet>0.00</vICMSUFRemet>
           <vProd>250.00</vProd>
           <vFrete>15.00</vFrete>
+          <vSeg>0.00</vSeg>
           <vDesc>5.00</vDesc>
-          <vIPI>0.00</vIPI>
+          <vII>0.00</vII>
+          <vIPI>8.13</vIPI>
+          <vPIS>4.13</vPIS>
+          <vCOFINS>19.00</vCOFINS>
           <vOutro>0.00</vOutro>
-          <vNF>260.00</vNF>
+          <vNF>268.13</vNF>
+          <vTotTrib>76.26</vTotTrib>
         </ICMSTot>
       </total>
       <transp>
         <modFrete>0</modFrete>
-        <transporta><xNome>TRANSPORTE RAPIDO CE</xNome></transporta>
+        <transporta>
+          <CNPJ>55444333000122</CNPJ>
+          <xNome>TRANSPORTE RAPIDO CE</xNome>
+          <IE>069998887</IE>
+          <xEnder>BR 222 KM 220</xEnder>
+          <xMun>Sobral</xMun>
+          <UF>CE</UF>
+        </transporta>
+        <veicTransp>
+          <placa>PNA1B23</placa>
+          <UF>CE</UF>
+        </veicTransp>
+        <vol>
+          <qVol>3</qVol>
+          <esp>ROLO</esp>
+          <marca>COBRECOM</marca>
+          <pesoL>18.500</pesoL>
+          <pesoB>19.200</pesoB>
+        </vol>
       </transp>
       <infAdic>
+        <infAdFisco>EC 87/2015 PARTILHA ICMS</infAdFisco>
         <infCpl>Entrega direto na obra em horario comercial.</infCpl>
       </infAdic>
     </infNFe>
@@ -169,40 +239,93 @@ class NfePdfDownloadTests(TestCase):
     def setUp(self):
         self.client.force_login(self.admin)
 
+    def test_generate_code128c_png_for_valid_and_invalid_keys(self):
+        png_bytes = generate_code128c_png(KEY_PDF)
+        self.assertIsNotNone(png_bytes)
+        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertIsNone(generate_code128c_png(""))
+        self.assertIsNone(generate_code128c_png("12345"))  # comprimento impar
+
     def test_extract_nfe_pdf_data_from_full_xml_and_build_docx(self):
         data = extract_nfe_pdf_data(self.receipt_xml)
         self.assertTrue(data["has_xml"])
         self.assertEqual(data["number"], "9001")
-        self.assertEqual(data["series"], "1")
+        self.assertEqual(data["number_formatted"], "000.009.001")
+        self.assertEqual(data["series"], "001")
+        self.assertEqual(data["tp_nf"], "1")
         self.assertEqual(data["nature"], "VENDA DE MERCADORIA")
         self.assertEqual(data["emitter_doc"], "12.345.678/0001-99")
         self.assertEqual(data["dest_name"], "F A ALVES VASCONCELOS LTDA")
         self.assertEqual(data["dest_doc"], "23.471.824/0001-45")
-        self.assertEqual(data["totals"]["vNF"], Decimal("260.00"))
+        self.assertEqual(data["dest_email"], "compras@spateeng.com")
+        self.assertIsNotNone(data["delivery"])
+        self.assertEqual(data["delivery"]["name"], "OBRA RESIDENCIAL PALATIUM")
+        self.assertEqual(data["totals"]["vBC"], Decimal("250.00"))
+        self.assertEqual(data["totals"]["vICMS"], Decimal("45.00"))
+        self.assertEqual(data["totals"]["vIPI"], Decimal("8.13"))
+        self.assertEqual(data["totals"]["vICMSUFDest"], Decimal("12.50"))
+        self.assertEqual(data["totals"]["vTotTrib"], Decimal("76.26"))
+        self.assertEqual(data["totals"]["vPIS"], Decimal("4.13"))
+        self.assertEqual(data["totals"]["vCOFINS"], Decimal("19.00"))
+        self.assertEqual(data["totals"]["vNF"], Decimal("268.13"))
+        self.assertEqual(data["carrier_name"], "TRANSPORTE RAPIDO CE")
+        self.assertEqual(data["carrier_doc"], "55.444.333/0001-22")
+        self.assertEqual(data["vehicle_plate"], "PNA1B23")
+        self.assertEqual(data["vol_qty"], "3")
+        self.assertEqual(data["vol_species"], "ROLO")
         self.assertEqual(len(data["items"]), 1)
-        self.assertEqual(data["items"][0]["ncm"], "85444900")
-        self.assertEqual(data["items"][0]["cfop"], "5102")
+        item = data["items"][0]
+        self.assertEqual(item["ncm"], "85444900")
+        self.assertEqual(item["o_cst"], "000")
+        self.assertEqual(item["cfop"], "5102")
+        self.assertEqual(item["v_bc_icms"], Decimal("250.00"))
+        self.assertEqual(item["v_icms"], Decimal("45.00"))
+        self.assertEqual(item["v_ipi"], Decimal("8.13"))
+        self.assertEqual(item["p_icms"], Decimal("18.00"))
+        self.assertEqual(item["p_ipi"], Decimal("3.25"))
+        self.assertIn("Lote 2026-A", item["full_description"])
+        self.assertIn("vICMSUFDest=12,50", item["full_description"])
         self.assertIn("123260000123456", data["protocol"])
+        self.assertIn("Entrega direto na obra", data["additional_info"])
+        self.assertIn("EC 87/2015 PARTILHA ICMS", data["inf_fisco"])
 
         doc = build_nfe_docx(data)
-        all_text = "\n".join(
+        self.assertEqual(len(doc.inline_shapes), 1)  # Codigo de barras Code-128C
+        all_paragraphs = "\n".join(p.text for p in doc.paragraphs)
+        all_cells = "\n".join(
             cell.text
             for table in doc.tables
             for row in table.rows
             for cell in row.cells
         )
+        all_text = f"{all_paragraphs}\n{all_cells}"
+        self.assertIn("RECEBEMOS DE DISTRIBUIDORA ELETRICA SOBRAL LTDA", all_text)
         self.assertIn("DANFE", all_text)
-        self.assertIn("DISTRIBUIDORA ELETRICA SOBRAL LTDA", all_text)
+        self.assertIn("000.009.001", all_text)
+        self.assertIn("INFORMAÇÕES DO LOCAL DE ENTREGA", all_text)
+        self.assertIn("OBRA RESIDENCIAL PALATIUM", all_text)
+        self.assertIn("CÁLCULO DO IMPOSTO", all_text)
+        self.assertIn("TRANSPORTADOR / VOLUMES TRANSPORTADOS", all_text)
+        self.assertIn("TRANSPORTE RAPIDO CE", all_text)
+        self.assertIn("PNA1B23", all_text)
+        self.assertIn("DADOS DOS PRODUTOS / SERVIÇOS", all_text)
         self.assertIn("CABO FLEXIVEL 2,5MM PRETO", all_text)
-        self.assertIn("R$ 260,00", all_text)
+        self.assertIn("Lote 2026-A", all_text)
+        self.assertIn("268,13", all_text)
+        self.assertIn("DADOS ADICIONAIS", all_text)
+        self.assertIn("RESERVADO AO FISCO", all_text)
+        self.assertIn("EC 87/2015 PARTILHA ICMS", all_text)
 
     def test_extract_nfe_pdf_data_falls_back_when_original_xml_is_absent(self):
         data = extract_nfe_pdf_data(self.receipt_no_xml)
         self.assertFalse(data["has_xml"])
         self.assertEqual(data["number"], "9002")
+        self.assertEqual(data["number_formatted"], "000.009.002")
         self.assertEqual(data["totals"]["vNF"], Decimal("120.00"))
         self.assertEqual(len(data["items"]), 1)
         self.assertIn("XML original não anexado", data["additional_info"])
+        doc = build_nfe_docx(data)
+        self.assertEqual(len(doc.inline_shapes), 1)
 
     def test_receipt_pdf_download_view_returns_pdf_attachment_and_links_render(self):
         review_url = reverse("stock:project_receipt_review", args=[self.project_a.pk, self.receipt_xml.pk])
@@ -224,7 +347,7 @@ class NfePdfDownloadTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp["Content-Type"], "application/pdf")
         self.assertIn("attachment", resp["Content-Disposition"])
-        self.assertIn("NFe_9001_", resp["Content-Disposition"])
+        self.assertIn("DANFE_NFe_9001_", resp["Content-Disposition"])
         self.assertEqual(resp["Cache-Control"], "private, no-store")
         self.assertTrue(resp.content.startswith(b"%PDF-"))
 
