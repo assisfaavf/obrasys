@@ -161,6 +161,7 @@ class BoletimPdfSiengeDecouplingAndRetentionTests(TestCase):
             self.assertGreaterEqual(int(sig_tr_height.get(qn("w:val"))), 2400)
             body_text = "\n".join(p.text for p in doc.paragraphs)
             self.assertIn("__________________, _____ de ___________________ de _____", body_text)
+            self.assertEqual(doc.paragraphs[-1].alignment, WD_ALIGN_PARAGRAPH.RIGHT)
 
             pdf_file = outdir / f"{docx_path.stem}.pdf"
             pdf_file.write_bytes(b"%PDF-1.4\n%Obrasys test boletim\n%%EOF\n")

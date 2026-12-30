@@ -241,8 +241,8 @@ def _add_signature_table(document: Document, period: MeasurementPeriod, layout: 
         )
 
     date_para = document.add_paragraph(LOCATION_DATE_LINE)
-    date_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    date_para.paragraph_format.space_before = Pt(14)
+    date_para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    date_para.paragraph_format.space_before = Pt(28)
     date_para.paragraph_format.space_after = Pt(0)
     for run in date_para.runs:
         run.font.name = PDF_FONT_FAMILY
