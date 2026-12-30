@@ -68,25 +68,6 @@ def _format_money_br(value: Decimal | None) -> str:
     return f"R$ {_format_br_decimal(value or Decimal('0'), 2)}"
 
 
-def _location_str(line) -> str:
-    location = _to_str(getattr(line.location, "code", "-"))
-    refs: list[str] = []
-    for history in line.histories.all():
-        ref = (getattr(history, "application_reference", "") or "").strip()
-        if ref and ref not in refs:
-            refs.append(ref)
-    if not refs:
-        line_ref = (getattr(line, "application_reference", "") or "").strip()
-        if line_ref:
-            refs.append(line_ref)
-    reference = " / ".join(refs)
-    if not reference:
-        return location
-    if location == "-":
-        return reference
-    return f"{location} | {reference}"
-
-
 def _apply_document_font(document: Document) -> None:
     normal_style = document.styles["Normal"]
     normal_style.font.name = PDF_FONT_FAMILY
@@ -510,7 +491,6 @@ def _build_period_data(period: MeasurementPeriod) -> dict:
                     [
                         _to_str(item.eap_code),
                         _to_str(item.description),
-                        _location_str(line),
                         _format_br_decimal(contracted_qty, 3),
                         _format_br_decimal(excess_qty, 3),
                         _format_money_br(excess_qty * unit_price),
@@ -527,7 +507,6 @@ def _build_period_data(period: MeasurementPeriod) -> dict:
             [
                 _to_str(line.extra_description),
                 _to_str(getattr(line.extra_unit, "code", "-")),
-                _to_str(getattr(line.location, "code", "-")),
                 _format_br_decimal(line.qty_period or Decimal("0"), 3),
                 _format_money_br(line.extra_pu_material or Decimal("0")),
                 _format_money_br(line.extra_pu_labor or Decimal("0")),
@@ -563,15 +542,15 @@ def _column_config(layout: str) -> dict:
     if layout == "landscape":
         return {
             "contracted": [7, 39, 8, 7, 8, 8, 7, 6, 10],
-            "extras": [36, 6, 6, 7, 9, 9, 9, 18],
-            "excedentes": [8, 34, 10, 10, 10, 11, 17],
+            "extras": [38, 7, 7, 10, 10, 10, 18],
+            "excedentes": [8, 38, 11, 11, 12, 20],
             "summary": [45, 55],
             "signatures": [50, 50],
         }
     return {
         "contracted": [8, 30, 9, 8, 9, 9, 8, 7, 12],
-        "extras": [28, 7, 7, 8, 10, 10, 10, 20],
-        "excedentes": [9, 30, 11, 10, 10, 12, 18],
+        "extras": [30, 8, 8, 11, 11, 11, 21],
+        "excedentes": [9, 34, 12, 12, 13, 20],
         "summary": [45, 55],
         "signatures": [50, 50],
     }
@@ -623,7 +602,6 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
             [
                 "Descrição",
                 "Unidade",
-                "Local",
                 "Qtd",
                 "PU material",
                 "PU mão de obra",
@@ -632,7 +610,7 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
             ],
             data["extra_rows"],
             column_widths=columns["extras"],
-            description_columns={0, 7},
+            description_columns={0, 6},
         )
     else:
         document.add_paragraph("Sem itens extras.")
@@ -642,10 +620,10 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
         _add_heading(document, "C) EXCEDENTES")
         _add_table(
             document,
-            ["EAP", "Descrição", "Local", "Contratado", "Excedente", "Valor excedente", "Justificativa"],
+            ["EAP", "Descrição", "Contratado", "Excedente", "Valor excedente", "Justificativa"],
             data["excedentes_rows"],
             column_widths=columns["excedentes"],
-            description_columns={1, 6},
+            description_columns={1, 5},
         )
         document.add_page_break()
 
