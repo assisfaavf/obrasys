@@ -854,6 +854,60 @@ button.sm {
   font-size: 0.81rem;
 }
 
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: nowrap;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink-secondary);
+  text-decoration: none;
+  cursor: pointer;
+  flex: none;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.icon-btn:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--brand);
+  text-decoration: none;
+}
+.icon-btn.danger {
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--paper);
+}
+.icon-btn.danger:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.icon-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+th.col-wrap {
+  line-height: 1.2;
+  white-space: normal;
+}
+
 /* ==========================================================================
    CARDS, KPIs, STATUS PILLS & ALERTS
    ========================================================================== */

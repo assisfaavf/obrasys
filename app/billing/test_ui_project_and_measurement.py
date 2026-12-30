@@ -96,6 +96,9 @@ class UiProjectAndMeasurementTests(TestCase):
         self.assertContains(resp, "Finalizada")
         self.assertContains(resp, "Vencido")
         self.assertContains(resp, "R$ 29.100,50")
+        self.assertContains(resp, "Qtd.<br>per&iacute;odo")
+        self.assertContains(resp, "Valor<br>per&iacute;odo")
+        self.assertContains(resp, ">Acum.<")
         # CSS deve estar no <head> e nao no <body>
         html = resp.content.decode("utf-8")
         self.assertLess(html.index("billing/measurement_detail.css"), html.index("</head>"))

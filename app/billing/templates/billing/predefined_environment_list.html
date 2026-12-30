@@ -1,43 +1,61 @@
 {% extends "billing/base.html" %}
 
-{% block title %}Ambientes predefinidos{% endblock %}
+{% block title %}Ambientes predefinidos · {{ project.name }} | Obrasys{% endblock %}
 {% block back_url %}{% url 'billing:project_detail' project.id %}{% endblock %}
 
 {% block content %}
-  <h1>Ambientes predefinidos - {{ project.name }}</h1>
-
-  <div class="actions">
-    <a href="{% url 'billing:project_detail' project.id %}">Voltar para obra</a>
-    <a href="{% url 'billing:predefined_environment_create' project.id %}">Novo ambiente predefinido</a>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Ambientes predefinidos</h1>
+      <p class="page-subtitle">Obra: <strong>{{ project.name }}</strong></p>
+    </div>
+    <div class="actions" style="margin: 0;">
+      <a class="button primary" href="{% url 'billing:predefined_environment_create' project.id %}">+ Novo ambiente predefinido</a>
+    </div>
   </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Nome</th>
-        <th>Disciplinas</th>
-        <th>Materiais padrao</th>
-        <th>Status</th>
-        <th>Acoes</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for environment in environments %}
+  <div class="table-scroll">
+    <table>
+      <thead>
         <tr>
-          <td>{{ environment.name }}</td>
-          <td>{{ environment.discipline_count }}</td>
-          <td>{{ environment.material_count }}</td>
-          <td>{{ environment.is_active|yesno:"Ativo,Inativo" }}</td>
-          <td>
-            <a href="{% url 'billing:predefined_environment_detail' environment.id %}">Visualizar</a>
-            <a href="{% url 'billing:predefined_environment_edit' environment.id %}">Editar</a>
-          </td>
+          <th>Nome</th>
+          <th class="num">Disciplinas</th>
+          <th class="num">Materiais padr&atilde;o</th>
+          <th>Status</th>
+          <th>A&ccedil;&otilde;es</th>
         </tr>
-      {% empty %}
-        <tr>
-          <td colspan="5">Sem ambientes predefinidos cadastrados.</td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+      </thead>
+      <tbody>
+        {% for environment in environments %}
+          <tr>
+            <td><a href="{% url 'billing:predefined_environment_detail' environment.id %}"><strong>{{ environment.name }}</strong></a></td>
+            <td class="num">{{ environment.discipline_count }}</td>
+            <td class="num">{{ environment.material_count }}</td>
+            <td>
+              {% if environment.is_active %}
+                <span class="status-pill status-pill-ok">Ativo</span>
+              {% else %}
+                <span class="status-pill status-pill-neutral">Inativo</span>
+              {% endif %}
+            </td>
+            <td>
+              <div class="row-actions">
+                <a class="button sm" href="{% url 'billing:predefined_environment_detail' environment.id %}">Visualizar</a>
+                <a class="icon-btn" href="{% url 'billing:predefined_environment_edit' environment.id %}" title="Editar ambiente" aria-label="Editar">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 20h9"/>
+                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
+                  </svg>
+                </a>
+              </div>
+            </td>
+          </tr>
+        {% empty %}
+          <tr>
+            <td colspan="5">Sem ambientes predefinidos cadastrados.</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 {% endblock %}
