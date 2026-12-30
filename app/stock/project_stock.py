@@ -18,6 +18,7 @@ from stock.models import (
     Material, MaterialMeasurementWarehouse, MeasurementStockPosting, MeasurementStockRule, ProjectStockSettings, StockLocation,
     StockLocationType, StockMovement, StockMovementType,
 )
+from stock.price_history import get_material_price_history, get_price_history_overview
 from stock.services import register_stock_movement
 from stock.stock_reports import get_stock_by_location_report, get_stock_movements_report
 from stock.stock_transfer import validate_stock_transfer
@@ -288,3 +289,53 @@ def project_stock_report_view(request, project_id):
         "project": project, "balances": _project_balance_rows(project),
         "movements": get_stock_movements_report({"project_id": project.pk})["rows"],
     })
+
+
+@rbac_required("stock.view_stockbalance")
+@require_safe
+def project_price_history_view(request, project_id):
+    project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
+    material_name = (request.GET.get("material_name") or "").strip()
+    supplier = (request.GET.get("supplier") or "").strip()
+    overview = get_price_history_overview(
+        project=project,
+        user=request.user,
+        material_name=material_name,
+        supplier=supplier,
+    )
+    return render(
+        request,
+        "stock/price_history/index.html",
+        {
+            "project": project,
+            "overview": overview,
+            "material_name": material_name,
+            "supplier": supplier,
+            "has_filters": bool(material_name or supplier),
+            "clear_url_name": "stock:project_price_history",
+            "back_url_name": "stock:project_stock",
+        },
+    )
+
+
+@rbac_required("stock.view_stockbalance")
+@require_safe
+def project_material_price_history_view(request, project_id, material_id):
+    project = get_object_or_404(Project, pk=project_id)
+    ensure_project_access(request.user, project)
+    material = get_object_or_404(
+        Material.objects.select_related("unit", "project"),
+        pk=material_id,
+        project=project,
+    )
+    history = get_material_price_history(material, project_id=project.pk)
+    return render(
+        request,
+        "stock/price_history/detail.html",
+        {
+            "project": project,
+            "material": material,
+            "history": history,
+        },
+    )

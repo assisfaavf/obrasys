@@ -7,6 +7,8 @@ app_name = "stock"
 urlpatterns = [
     path("projects/<int:project_id>/stock/", project_stock.project_stock_view, name="project_stock"),
     path("projects/<int:project_id>/stock/balances/", project_stock.project_stock_balances_view, name="project_stock_balances"),
+    path("projects/<int:project_id>/stock/price-history/", project_stock.project_price_history_view, name="project_price_history"),
+    path("projects/<int:project_id>/stock/price-history/<int:material_id>/", project_stock.project_material_price_history_view, name="project_material_price_history"),
     path("projects/<int:project_id>/stock/report/", project_stock.project_stock_report_view, name="project_stock_report"),
     path("projects/<int:project_id>/stock/issues/", issue_views.issues_view, name="project_issues"),
     path("projects/<int:project_id>/stock/issues/new/<int:location_id>/", issue_views.issue_create_view, name="project_issue_create"),
@@ -32,4 +34,6 @@ urlpatterns = [
     path("stock/reports/by-material/", views.stock_by_material_report_view, name="report_by_material"),
     path("stock/reports/matrix/", views.stock_matrix_report_view, name="report_matrix"),
     path("stock/reports/movements/", views.stock_movements_report_view, name="report_movements"),
+    path("stock/reports/price-history/", views.stock_price_history_report_view, name="report_price_history"),
+    path("stock/reports/price-history/<int:material_id>/", views.stock_material_price_history_report_view, name="report_material_price_history"),
 ]

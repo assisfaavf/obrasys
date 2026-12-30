@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from stock.models import Material, StockBalance, StockLocation, StockMovement
+from stock.price_history import get_materials_price_summary
 
 NFE_ACCESS_KEY_NOTE_RE = re.compile(r",?\s*chave\s+[0-9]{44}", re.IGNORECASE)
 
@@ -71,6 +72,7 @@ def get_stock_by_location_report(filters: dict) -> dict:
     if show_zero and location_id:
         rows.extend(_missing_location_zero_rows(materials, location_id, rows))
         rows.sort(key=lambda row: (row["category"], row["subcategory"], row["material_name"]))
+    _attach_price_summary(rows, project_id=project_id)
 
     return {
         "rows": rows,
@@ -106,6 +108,7 @@ def get_stock_by_material_report(filters: dict) -> dict:
         if target_material is not None:
             rows.extend(_missing_material_zero_rows(target_material, location_id, rows))
             rows.sort(key=lambda row: (row["material_name"], row["location_name"]))
+    _attach_price_summary(rows)
 
     total_quantity = sum((row["quantity"] for row in rows), Decimal("0"))
     return {
@@ -349,6 +352,31 @@ def _zero_balance_row(material: Material, location: StockLocation) -> dict:
         "location_admin_url": _admin_url("stock_stocklocation_change", location.id),
         "balance_admin_url": "",
     }
+
+
+def _attach_price_summary(rows: list[dict], *, project_id: int | None = None) -> None:
+    if not rows:
+        return
+    material_ids = list({row["material"].pk for row in rows if row.get("material") is not None})
+    summary_by_material = get_materials_price_summary(material_ids)
+    for row in rows:
+        material = row.get("material")
+        mat_id = material.pk if material is not None else None
+        price_info = summary_by_material.get(mat_id) if mat_id is not None else None
+        row["price_summary"] = price_info
+        row["current_price"] = price_info["current_price"] if price_info else None
+        row["current_price_formatted"] = price_info["current_formatted"] if price_info else "-"
+        row["price_delta_formatted"] = price_info["delta_formatted"] if price_info else "-"
+        row["price_direction"] = price_info["direction"] if price_info else None
+        row["price_purchases_count"] = price_info["purchases_count"] if price_info else 0
+        if mat_id is not None:
+            row["price_history_url"] = (
+                reverse("stock:project_material_price_history", args=[project_id, mat_id])
+                if project_id
+                else reverse("stock:report_material_price_history", args=[mat_id])
+            )
+        else:
+            row["price_history_url"] = ""
 
 
 def _admin_url(name: str, object_id) -> str:

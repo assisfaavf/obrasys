@@ -11,18 +11,37 @@
           <th scope="col">Material</th>
           <th scope="col">Quantidade</th>
           <th scope="col">Unidade</th>
+          <th scope="col">Pre&ccedil;o atual</th>
+          <th scope="col">Varia&ccedil;&atilde;o</th>
         </tr>
       </thead>
       <tbody>
         {% for row in rows %}
           <tr>
             <td>{{ row.location_name }}</td>
-            <td>{{ row.material_name }}{% if row.material.is_supply %} · Insumo{% endif %}</td>
+            <td>
+              {% if row.price_history_url %}
+                <a href="{{ row.price_history_url }}">{{ row.material_name }}</a>
+              {% else %}
+                {{ row.material_name }}
+              {% endif %}
+              {% if row.material.is_supply %} · Insumo{% endif %}
+            </td>
             <td>{{ row.quantity|quantity_for_unit:row.unit }}</td>
             <td>{{ row.unit }}</td>
+            <td>{{ row.current_price_formatted }}</td>
+            <td>
+              {% if row.price_direction == "up" %}
+                <strong class="errors">{{ row.price_delta_formatted }}</strong>
+              {% elif row.price_direction == "down" %}
+                <strong style="color: #166534;">{{ row.price_delta_formatted }}</strong>
+              {% else %}
+                <span class="muted">{{ row.price_delta_formatted }}</span>
+              {% endif %}
+            </td>
           </tr>
         {% empty %}
-          <tr><td colspan="4">{% if has_filters %}Nenhum material com saldo para os filtros selecionados.{% else %}Nenhum material com saldo.{% endif %}</td></tr>
+          <tr><td colspan="6">{% if has_filters %}Nenhum material com saldo para os filtros selecionados.{% else %}Nenhum material com saldo.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

@@ -122,6 +122,8 @@ Este documento registra as features implementadas no sistema e deve ser atualiza
 - Paginas internas protegidas por usuario staff para consulta de estoque.
 - Relatorio de saldo por local usando `Stock balances` como fonte.
 - Relatorio de saldo por material, com total filtrado por material/local.
+- Exibição de **preço atual** (último preço unitário pago na unidade de estoque) e **variação %** nas telas de saldo do estoque da obra e nos relatórios de saldo.
+- Aba dedicada de **Histórico de Preços** (na obra e nos relatórios globais), filtrável por material e fornecedor, com tela individual por material exibindo KPIs (menor/maior/médio/variação acumulada) e linha do tempo completa de compras com datas, fornecedores, NF-e e variação % entre compras.
 - Matriz simples de saldos com materiais nas linhas e locais nas colunas.
 - Extrato de movimentacoes usando `Stock movements` como fonte.
 - Filtros por local, material, categoria, subcategoria, marca, periodo, usuario e tipo de movimentacao conforme o relatorio.
