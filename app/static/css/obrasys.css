@@ -1176,6 +1176,24 @@ th {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+
+.measurement-table th,
+.measurement-table th.num {
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+  line-height: 1.22;
+  padding: 0.58rem 0.55rem;
+}
+.measurement-table th.col-wrap {
+  white-space: normal;
 }
 
 tbody tr:hover > td { background: var(--surface-hover); }

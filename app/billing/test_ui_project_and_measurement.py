@@ -96,6 +96,7 @@ class UiProjectAndMeasurementTests(TestCase):
         self.assertContains(resp, "Finalizada")
         self.assertContains(resp, "Vencido")
         self.assertContains(resp, "R$ 29.100,50")
+        self.assertContains(resp, 'class="measurement-table"')
         self.assertContains(resp, "Qtd.<br>per&iacute;odo")
         self.assertContains(resp, "Valor<br>per&iacute;odo")
         self.assertContains(resp, ">Acum.<")
