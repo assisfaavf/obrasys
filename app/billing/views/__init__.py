@@ -9,6 +9,7 @@ from billing.views.environments import (
     predefined_environment_list_view,
 )
 from billing.views.exports import (
+    measurement_export_pdf_view,
     measurement_export_sienge_snapshot_view,
     measurement_export_xlsx_view,
     project_export_sienge_master_view,
@@ -42,6 +43,7 @@ from billing.views.projects import (
 )
 from billing.views.receivables import receivables_list_view
 from exports.services import (
+    generate_pdf_boletim,
     generate_sienge_master,
     generate_sienge_snapshot,
     generate_xlsx_boletim,
@@ -54,6 +56,7 @@ __all__ = [
     "_build_bulk_item_balance_meta",
     "_parse_positive_int",
     "_validate_bulk_excess_requirements",
+    "generate_pdf_boletim",
     "generate_sienge_master",
     "generate_sienge_snapshot",
     "generate_xlsx_boletim",
@@ -61,6 +64,7 @@ __all__ = [
     "measurement_bulk_materials_add_view",
     "measurement_detail_view",
     "measurement_environment_materials_add_view",
+    "measurement_export_pdf_view",
     "measurement_export_sienge_snapshot_view",
     "measurement_export_xlsx_view",
     "measurement_line_delete_view",

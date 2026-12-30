@@ -193,20 +193,14 @@ def _handle_measurement_detail_post(request, period: MeasurementPeriod, *, is_dr
                 finalized_period.id,
                 created_by=request.user,
             )
-            master_export, _ = billing_views.generate_sienge_master(
-                finalized_period.project_id,
-                created_by=request.user,
+            messages.success(
+                request,
+                "Mediacao finalizada com sucesso. O Sienge Mestre pode ser atualizado sob demanda na pagina da obra.",
             )
-            messages.success(request, "Mediacao finalizada com sucesso.")
             if snapshot_export.status != ExportStatus.OK:
                 messages.warning(
                     request,
                     "A medicao foi finalizada, mas houve falha ao gerar o snapshot Sienge.",
-                )
-            if master_export.status != ExportStatus.OK:
-                messages.warning(
-                    request,
-                    "A medicao foi finalizada, mas houve falha ao atualizar o mestre Sienge.",
                 )
         return redirect("billing:measurement_detail", measurement_id=period.id)
 
@@ -271,6 +265,8 @@ def measurement_detail_view(request, measurement_id: int):
     boletim_template_error = ""
     sienge_template_available = True
     sienge_template_error = ""
+    pdf_template_available = True
+    pdf_template_error = ""
     try:
         get_template_path("boletim_template.xlsx")
     except FileNotFoundError:
@@ -281,6 +277,11 @@ def measurement_detail_view(request, measurement_id: int):
     except FileNotFoundError:
         sienge_template_available = False
         sienge_template_error = "Template ausente: assets/templates/sienge_template.xlsx."
+    try:
+        get_template_path("modelo_boletim_landscape.docx")
+    except FileNotFoundError:
+        pdf_template_available = False
+        pdf_template_error = "Template ausente: assets/templates/modelo_boletim_landscape.docx."
 
     forms_state = {
         "period_form": MeasurementPeriodForm(instance=period, prefix="period"),
@@ -425,6 +426,9 @@ def measurement_detail_view(request, measurement_id: int):
             .count(),
             "boletim_template_available": boletim_template_available,
             "boletim_template_error": boletim_template_error,
+            "pdf_template_available": pdf_template_available,
+            "pdf_template_error": pdf_template_error,
+            "can_export_pdf": period.workflow_status not in {WorkflowStatus.DRAFT, WorkflowStatus.CANCELLED},
             "sienge_template_available": sienge_template_available,
             "sienge_template_error": sienge_template_error,
             "period_form": forms_state["period_form"],

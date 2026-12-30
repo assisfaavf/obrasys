@@ -26,9 +26,20 @@
     {% endif %}
     {% if perms.exports.add_measurementexport %}
       {% if sienge_template_available %}
-        <form method="post" action="{% url 'billing:project_export_sienge_master' project.id %}">
+        <form method="post" action="{% url 'billing:project_export_sienge_master' project.id %}" style="display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap;">
           {% csrf_token %}
           <button type="submit">Gerar/Atualizar Sienge Mestre</button>
+          {% if sienge_master_status %}
+            {% if sienge_master_status.status == "UP_TO_DATE" %}
+              <span class="status-pill status-pill-ok" title="Ultima geracao: {{ sienge_master_status.last_generated_at|date:'d/m/Y H:i' }}">
+                Sienge Mestre atualizado ({{ sienge_master_status.last_generated_at|date:"d/m/Y H:i" }})
+              </span>
+            {% elif sienge_master_status.is_stale %}
+              <span class="status-pill status-pill-warn">
+                {{ sienge_master_status.label }}{% if sienge_master_status.last_generated_at %} (ultimo: {{ sienge_master_status.last_generated_at|date:"d/m/Y H:i" }}){% endif %}
+              </span>
+            {% endif %}
+          {% endif %}
         </form>
       {% else %}
         <span class="errors">{{ sienge_template_error }}</span>

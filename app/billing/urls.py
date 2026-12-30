@@ -61,6 +61,11 @@ urlpatterns = [
         name="measurement_export_xlsx",
     ),
     path(
+        "measurements/<int:measurement_id>/export/pdf",
+        views.measurement_export_pdf_view,
+        name="measurement_export_pdf",
+    ),
+    path(
         "measurements/<int:measurement_id>/export/sienge-snapshot",
         views.measurement_export_sienge_snapshot_view,
         name="measurement_export_sienge_snapshot",
