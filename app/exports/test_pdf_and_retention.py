@@ -152,6 +152,8 @@ class BoletimPdfSiengeDecouplingAndRetentionTests(TestCase):
             self.assertIn("F A ALVES VASCONCELOS LTDA.", header_text)
             self.assertEqual(header_paras[1].alignment, WD_ALIGN_PARAGRAPH.CENTER)
             sig_table = doc.tables[-1]
+            self.assertEqual(sig_table.rows[0].cells[0].text, f"Responsável — {self.client_obj.name}")
+            self.assertEqual(sig_table.rows[0].cells[1].text, "Responsável — F A ALVES VASCONCELOS LTDA.")
             sig_tr_height = sig_table.rows[1]._tr.find(".//" + qn("w:trHeight"))
             self.assertIsNotNone(sig_tr_height)
             self.assertGreaterEqual(int(sig_tr_height.get(qn("w:val"))), 3000)

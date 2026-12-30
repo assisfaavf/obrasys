@@ -152,7 +152,7 @@ def _configure_header(document: Document, layout: str) -> None:
                 offset_el.text = str(int(Cm(0.58)))
 
 
-def _add_signature_table(document: Document, layout: str) -> None:
+def _add_signature_table(document: Document, period: MeasurementPeriod, layout: str) -> None:
     table = document.add_table(rows=2, cols=2)
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -181,7 +181,11 @@ def _add_signature_table(document: Document, layout: str) -> None:
     tr_height_0.set(qn("w:hRule"), "atLeast")
     tr_pr_0.append(tr_height_0)
 
-    titles = ("Responsável contratante", "Responsável contratado")
+    client_name = _to_str(getattr(getattr(period.project, "client", None), "name", None))
+    titles = (
+        f"Responsável — {client_name}" if client_name != "-" else "Responsável contratante",
+        f"Responsável — {COMPANY_LEGAL_NAME}",
+    )
     for col_idx, title_text in enumerate(titles):
         cell = header_row.cells[col_idx]
         cell.text = title_text
@@ -662,7 +666,7 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
     )
 
     document.add_paragraph("")
-    _add_signature_table(document, layout)
+    _add_signature_table(document, period, layout)
 
 
 def _atomic_write_pdf(source_pdf_path: Path, target_pdf_path: Path) -> None:
@@ -677,7 +681,7 @@ def _atomic_write_pdf(source_pdf_path: Path, target_pdf_path: Path) -> None:
 
 
 def generate_pdf_boletim(period_id: int, layout: str = "landscape", *, created_by=None):
-    period = MeasurementPeriod.objects.select_related("project").get(pk=period_id)
+    period = MeasurementPeriod.objects.select_related("project__client").get(pk=period_id)
 
     normalized_layout = (layout or "landscape").strip().lower()
     is_valid_layout = normalized_layout in {"portrait", "landscape"}
