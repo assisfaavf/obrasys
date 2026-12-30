@@ -8,7 +8,8 @@
   <h1>{% if receipt.confirmed_at %}Recebimento confirmado{% else %}Conferir recebimento{% endif %}</h1>
   <div class="actions">
     <a href="{{ receipts_url }}">Voltar aos recebimentos</a>
-    {% if receipt.has_original_xml %}<a href="{{ xml_url }}">Baixar XML original</a>{% endif %}
+    {% if receipt.access_key %}<a class="button" href="{{ pdf_url }}">Baixar NF-e (PDF)</a>{% endif %}
+    {% if receipt.has_original_xml %}<a class="button" href="{{ xml_url }}">Baixar XML original</a>{% endif %}
   </div>
   <dl>
     <dt>Origem</dt><dd>{{ receipt.source }}</dd>
