@@ -1270,6 +1270,78 @@ th {
   font-size: 0.86rem;
 }
 
+/* RDO & Field Ergonomics (UI-4) */
+.rdo-general-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.85rem 1.15rem;
+}
+.rdo-general-grid p {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.rdo-general-grid p:has(textarea) {
+  grid-column: 1 / -1;
+}
+.rdo-general-grid p label {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.rdo-general-grid p input:not([type="checkbox"]):not([type="radio"]),
+.rdo-general-grid p select,
+.rdo-general-grid p textarea {
+  width: 100%;
+}
+
+.rdo-formset-table th {
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.rdo-formset-table td {
+  vertical-align: top;
+}
+.rdo-formset-table td input:not([type="checkbox"]):not([type="hidden"]),
+.rdo-formset-table td select,
+.rdo-formset-table td textarea {
+  width: 100%;
+  min-width: 7rem;
+}
+.rdo-formset-table td input[type="number"] {
+  min-width: 5.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Touch-friendly field sizing for tablets & smartphones on jobsites */
+@media (max-width: 820px) {
+  button,
+  .button,
+  input[type="submit"],
+  .actions > a {
+    min-height: 40px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+  input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="submit"], [type="button"]),
+  select {
+    min-height: 40px;
+  }
+  .sticky-actions {
+    bottom: 0.45rem;
+    justify-content: stretch;
+  }
+  .sticky-actions > .button,
+  .sticky-actions > button {
+    flex: 1 1 auto;
+  }
+}
+
 tbody tr:hover > td { background: var(--surface-hover); }
 
 td.cell-excess {
