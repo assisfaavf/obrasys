@@ -122,8 +122,29 @@ class XlsxBoletimServiceTests(TestCase):
 
             workbook = load_workbook(output_path)
             sheet = workbook[workbook.sheetnames[0]]
-            self.assertEqual(sheet["B2"].value, "BOLETIM DE MEDICAO")
-            self.assertEqual(sheet["D4"].value, self.project.name)
+            self.assertEqual(sheet["D1"].value, "RUA CONSELHEIRO RODRIGUES JUNIOR, 359, CENTRO - SOBRAL - CE.")
+            self.assertEqual(sheet["D2"].value, "FONE: (88) 988021038 - EMAIL: spateeng@gmail.com")
+            self.assertEqual(sheet["D3"].value, "C.G.C.: 23.471.824/0001 - 45")
+            self.assertEqual(sheet["D4"].value, "C.G.F. : 06.853.399 - 3")
+            self.assertEqual(sheet["B5"].value, "F A ALVES VASCONCELOS LTDA.")
+            self.assertEqual(sheet["D1"].value, "RUA CONSELHEIRO RODRIGUES JUNIOR, 359, CENTRO - SOBRAL - CE.")
+            self.assertEqual(sheet["B5"].value, "F A ALVES VASCONCELOS LTDA.")
+            self.assertEqual(sheet["B7"].value, "BOLETIM DE MEDICAO")
+            self.assertEqual(sheet["D9"].value, self.project.name)
+            for col_letter in ("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"):
+                self.assertFalse(sheet.column_dimensions[col_letter].hidden)
+            self.assertLessEqual(sheet.max_column, 12)
+            self.assertIn("$B$1:$L$", str(sheet.print_area))
+            self.assertEqual(len(sheet._images), 1)
+            all_values = [
+                cell.value
+                for row in sheet.iter_rows(min_row=1, max_row=sheet.max_row)
+                for cell in row
+                if cell.value not in (None, "")
+            ]
+            self.assertIn(f"Responsável — {self.client_obj.name}", all_values)
+            self.assertIn("Responsável — F A ALVES VASCONCELOS LTDA.", all_values)
+            self.assertIn("__________________, _____ de ___________________ de _____", all_values)
             self.assertTrue(
                 any(
                     "R$" in str(cell.number_format or "")
@@ -225,8 +246,8 @@ class XlsxBoletimServiceTests(TestCase):
 
             workbook = load_workbook(output_path)
             sheet = workbook[workbook.sheetnames[0]]
-            self.assertEqual(sheet["B2"].value, "BOLETIM PRELIMINAR")
-            self.assertEqual(sheet["J6"].value, "RASCUNHO")
+            self.assertEqual(sheet["B7"].value, "BOLETIM PRELIMINAR")
+            self.assertEqual(sheet["I11"].value, "RASCUNHO")
 
             total_medicao = None
             for row in sheet.iter_rows(min_row=1, max_row=sheet.max_row, values_only=True):
@@ -314,9 +335,12 @@ class XlsxBoletimServiceTests(TestCase):
 
             contracted_eap_idx = contracted_row.index("2.1")
             overflow_eap_idx = overflow_row.index("2.1")
-            self.assertEqual(Decimal(str(contracted_row[contracted_eap_idx + 6])), Decimal("20"))
-            self.assertEqual(Decimal(str(overflow_row[overflow_eap_idx + 3])), Decimal("10"))
-            self.assertEqual(overflow_row[overflow_eap_idx + 5], "Aprovacao tecnica")
+            # EAP de Itens Contratados e Itens com Excedente ficam alinhados na mesma coluna (B)
+            self.assertEqual(contracted_eap_idx, overflow_eap_idx)
+            # Descricao ocupa C:D (2 colunas), entao Periodo fica em +7, Excedente em +4, Justificativa em +6
+            self.assertEqual(Decimal(str(contracted_row[contracted_eap_idx + 7])), Decimal("20"))
+            self.assertEqual(Decimal(str(overflow_row[overflow_eap_idx + 4])), Decimal("10"))
+            self.assertEqual(overflow_row[overflow_eap_idx + 6], "Aprovacao tecnica")
 
     def test_group_measurement_data_by_discipline(self):
         electrical = Discipline.objects.create(name="ELETRICA TESTE")
