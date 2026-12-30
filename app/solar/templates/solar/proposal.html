@@ -4,8 +4,13 @@
 {% block title %}Orçamentos de Energia Solar | Obrasys{% endblock %}
 
 {% block content %}
-  <p><a href="{% url 'billing:home' %}">Voltar ao Painel de Operações</a></p>
-  <h1>Orçamentos de Energia Solar</h1>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Orçamentos de Energia Solar</h1>
+      <p class="page-subtitle">Dimensionamento, simulação financeira (Lei 14.300) e geração de propostas em Word e PDF.</p>
+    </div>
+  </div>
+
   <form method="post" class="solar-proposal">
     {% csrf_token %}
     {{ form.non_field_errors }}
@@ -49,9 +54,9 @@
       </div>
     </fieldset>
     {% include "solar/simulation.html" %}
-    <div class="actions">
+    <div class="sticky-actions">
       <button type="submit" name="format" value="docx" class="button primary">Gerar Word</button>
-      <button type="submit" name="format" value="pdf">Gerar PDF</button>
+      <button type="submit" name="format" value="pdf" class="button">Gerar PDF</button>
     </div>
   </form>
   <script src="{% static 'solar/proposal.js' %}" defer></script>

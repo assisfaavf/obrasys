@@ -1,19 +1,29 @@
 {% extends "billing/base.html" %}
 
-{% block title %}Livro de Ordem - {{ project.name }}{% endblock %}
+{% block title %}Livro de Ordem · {{ project.name }} | Obrasys{% endblock %}
 {% block back_url %}{% url 'rdo:project_rdo_list' project.id %}{% endblock %}
 
 {% block content %}
-  <h1>Livro de Ordem - {{ project.name }}</h1>
-
-  <div class="actions">
-    <a href="{% url 'billing:project_detail' project.id %}">Voltar para obra</a>
-    <a href="{% url 'rdo:project_rdo_list' project.id %}">RDO</a>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Livro de Ordem</h1>
+      <p class="page-subtitle">Obra: <strong>{{ project.name }}</strong></p>
+    </div>
+    <div class="actions" style="margin: 0;">
+      <a class="button" href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de Obras (RDO)</a>
+    </div>
   </div>
 
   <form method="post">
     {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit">Salvar Livro de Ordem</button>
+    <section class="card">
+      <div class="rdo-general-grid">
+        {{ form.as_p }}
+      </div>
+    </section>
+
+    <div class="sticky-actions">
+      <button type="submit" class="button primary">Salvar Livro de Ordem</button>
+    </div>
   </form>
 {% endblock %}

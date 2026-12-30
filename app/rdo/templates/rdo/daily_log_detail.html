@@ -1,194 +1,265 @@
 {% extends "billing/base.html" %}
 
-{% block title %}Diário de Obras {{ daily_log.log_date|date:"d/m/Y" }}{% endblock %}
+{% block title %}Diário de Obras {{ daily_log.log_date|date:"d/m/Y" }} | Obrasys{% endblock %}
 {% block back_url %}{% url 'rdo:project_rdo_list' project.id %}{% endblock %}
 
 {% block content %}
-  <h1>Diário de Obras - {{ project.name }} - {{ daily_log.log_date|date:"d/m/Y" }}</h1>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Diário de Obras &mdash; {{ daily_log.log_date|date:"d/m/Y" }}</h1>
+      <p class="page-subtitle">Obra: <strong>{{ project.name }}</strong>{% if daily_log.responsible_name %} &middot; Responsável: {{ daily_log.responsible_name }}{% endif %}</p>
+    </div>
 
-  <div class="actions">
-    <a href="{% url 'rdo:project_rdo_list' project.id %}">Voltar para RDO</a>
-    <a href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
-    {% if rdo_template_available %}
-      <form method="post" action="{% url 'rdo:rdo_export_xlsx' daily_log.id %}">
-        {% csrf_token %}
-        <button type="submit">Exportar RDO Excel</button>
-      </form>
-    {% else %}
-      <span class="errors">{{ rdo_template_error }}</span>
-    {% endif %}
+    <div class="actions" style="margin: 0;">
+      <a class="button" href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
+      {% if rdo_template_available %}
+        <form method="post" action="{% url 'rdo:rdo_export_xlsx' daily_log.id %}">
+          {% csrf_token %}
+          <button type="submit" class="button">Exportar RDO Excel</button>
+        </form>
+      {% else %}
+        <span class="errors">{{ rdo_template_error }}</span>
+      {% endif %}
+    </div>
   </div>
 
   <form method="post">
     {% csrf_token %}
 
-    <div class="card">
+    <section class="card">
       <h2>Dados gerais do diário</h2>
       {{ form.non_field_errors }}
-      {{ form.as_p }}
-    </div>
+      <div class="rdo-general-grid">
+        {{ form.as_p }}
+      </div>
+    </section>
 
-    <div class="card" data-formset data-prefix="teams">
-      <h2>Equipes</h2>
+    <section class="card" data-formset data-prefix="teams">
+      <div class="section-heading">
+        <h2>Equipes</h2>
+        <button type="button" class="button sm" data-add-row>+ Adicionar linha</button>
+      </div>
       {{ team_formset.non_form_errors }}
       {{ team_formset.management_form }}
-      <table>
-        <thead>
-          <tr>
-            <th>Equipe</th>
-            <th>Quantidade de funcionários</th>
-            <th>Local</th>
-            <th>Atividade/Serviço executado</th>
-            <th>Excluir</th>
-          </tr>
-        </thead>
-        <tbody data-formset-body>
-          {% for entry_form in team_formset %}
-            <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
-              <td>{{ entry_form.id }}{{ entry_form.team_name.errors }}{{ entry_form.team_name }}</td>
-              <td>{{ entry_form.worker_count.errors }}{{ entry_form.worker_count }}</td>
-              <td>{{ entry_form.location.errors }}{{ entry_form.location }}</td>
-              <td>{{ entry_form.activity_description.errors }}{{ entry_form.activity_description }}</td>
-              <td>
-                <span style="display: none;">{{ entry_form.DELETE }}</span>
-                <button type="button" data-remove-row>Excluir</button>
-              </td>
+      <div class="table-scroll">
+        <table class="rdo-formset-table">
+          <thead>
+            <tr>
+              <th>Equipe</th>
+              <th style="width: 145px;">Quantidade de funcionários</th>
+              <th style="width: 190px;">Local</th>
+              <th>Atividade/Serviço executado</th>
+              <th style="width: 60px;">Excluir</th>
             </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <button type="button" data-add-row>Adicionar linha</button>
+          </thead>
+          <tbody data-formset-body>
+            {% for entry_form in team_formset %}
+              <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
+                <td>{{ entry_form.id }}{{ entry_form.team_name.errors }}{{ entry_form.team_name }}</td>
+                <td>{{ entry_form.worker_count.errors }}{{ entry_form.worker_count }}</td>
+                <td>{{ entry_form.location.errors }}{{ entry_form.location }}</td>
+                <td>{{ entry_form.activity_description.errors }}{{ entry_form.activity_description }}</td>
+                <td style="text-align: center;">
+                  <span style="display: none;">{{ entry_form.DELETE }}</span>
+                  <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18"/>
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                      <path d="M10 11v6M14 11v6"/>
+                    </svg>
+                  </button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       <script type="text/template" id="teams-empty-form">
         <tr data-form-row data-existing="false">
           <td>{{ team_formset.empty_form.id }}{{ team_formset.empty_form.team_name.errors }}{{ team_formset.empty_form.team_name }}</td>
           <td>{{ team_formset.empty_form.worker_count.errors }}{{ team_formset.empty_form.worker_count }}</td>
           <td>{{ team_formset.empty_form.location.errors }}{{ team_formset.empty_form.location }}</td>
           <td>{{ team_formset.empty_form.activity_description.errors }}{{ team_formset.empty_form.activity_description }}</td>
-          <td>
+          <td style="text-align: center;">
             <span style="display: none;">{{ team_formset.empty_form.DELETE }}</span>
-            <button type="button" data-remove-row>Excluir</button>
+            <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 6h18"/>
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                <path d="M10 11v6M14 11v6"/>
+              </svg>
+            </button>
           </td>
         </tr>
       </script>
-    </div>
+    </section>
 
-    <div class="card" data-formset data-prefix="activities">
-      <h2>Atividades executadas</h2>
+    <section class="card" data-formset data-prefix="activities">
+      <div class="section-heading">
+        <h2>Atividades executadas</h2>
+        <button type="button" class="button sm" data-add-row>+ Adicionar linha</button>
+      </div>
       {{ activity_formset.non_form_errors }}
       {{ activity_formset.management_form }}
-      <table>
-        <thead>
-          <tr>
-            <th>Descrição</th>
-            <th>Local</th>
-            <th>Disciplina</th>
-            <th>Observações</th>
-            <th>Excluir</th>
-          </tr>
-        </thead>
-        <tbody data-formset-body>
-          {% for entry_form in activity_formset %}
-            <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
-              <td>{{ entry_form.id }}{{ entry_form.description.errors }}{{ entry_form.description }}</td>
-              <td>{{ entry_form.location.errors }}{{ entry_form.location }}</td>
-              <td>{{ entry_form.discipline.errors }}{{ entry_form.discipline }}</td>
-              <td>{{ entry_form.notes.errors }}{{ entry_form.notes }}</td>
-              <td>
-                <span style="display: none;">{{ entry_form.DELETE }}</span>
-                <button type="button" data-remove-row>Excluir</button>
-              </td>
+      <div class="table-scroll">
+        <table class="rdo-formset-table">
+          <thead>
+            <tr>
+              <th>Descrição</th>
+              <th style="width: 190px;">Local</th>
+              <th style="width: 190px;">Disciplina</th>
+              <th>Observações</th>
+              <th style="width: 60px;">Excluir</th>
             </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <button type="button" data-add-row>Adicionar linha</button>
+          </thead>
+          <tbody data-formset-body>
+            {% for entry_form in activity_formset %}
+              <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
+                <td>{{ entry_form.id }}{{ entry_form.description.errors }}{{ entry_form.description }}</td>
+                <td>{{ entry_form.location.errors }}{{ entry_form.location }}</td>
+                <td>{{ entry_form.discipline.errors }}{{ entry_form.discipline }}</td>
+                <td>{{ entry_form.notes.errors }}{{ entry_form.notes }}</td>
+                <td style="text-align: center;">
+                  <span style="display: none;">{{ entry_form.DELETE }}</span>
+                  <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18"/>
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                      <path d="M10 11v6M14 11v6"/>
+                    </svg>
+                  </button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       <script type="text/template" id="activities-empty-form">
         <tr data-form-row data-existing="false">
           <td>{{ activity_formset.empty_form.id }}{{ activity_formset.empty_form.description.errors }}{{ activity_formset.empty_form.description }}</td>
           <td>{{ activity_formset.empty_form.location.errors }}{{ activity_formset.empty_form.location }}</td>
           <td>{{ activity_formset.empty_form.discipline.errors }}{{ activity_formset.empty_form.discipline }}</td>
           <td>{{ activity_formset.empty_form.notes.errors }}{{ activity_formset.empty_form.notes }}</td>
-          <td>
+          <td style="text-align: center;">
             <span style="display: none;">{{ activity_formset.empty_form.DELETE }}</span>
-            <button type="button" data-remove-row>Excluir</button>
+            <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 6h18"/>
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                <path d="M10 11v6M14 11v6"/>
+              </svg>
+            </button>
           </td>
         </tr>
       </script>
-    </div>
+    </section>
 
-    <div class="card" data-formset data-prefix="occurrences">
-      <h2>Ocorrências</h2>
+    <section class="card" data-formset data-prefix="occurrences">
+      <div class="section-heading">
+        <h2>Ocorrências</h2>
+        <button type="button" class="button sm" data-add-row>+ Adicionar linha</button>
+      </div>
       {{ occurrence_formset.non_form_errors }}
       {{ occurrence_formset.management_form }}
-      <table>
-        <thead>
-          <tr>
-            <th>Tipo</th>
-            <th>Descrição</th>
-            <th>Observações</th>
-            <th>Excluir</th>
-          </tr>
-        </thead>
-        <tbody data-formset-body>
-          {% for entry_form in occurrence_formset %}
-            <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
-              <td>{{ entry_form.id }}{{ entry_form.occurrence_type.errors }}{{ entry_form.occurrence_type }}</td>
-              <td>{{ entry_form.description.errors }}{{ entry_form.description }}</td>
-              <td>{{ entry_form.notes.errors }}{{ entry_form.notes }}</td>
-              <td>
-                <span style="display: none;">{{ entry_form.DELETE }}</span>
-                <button type="button" data-remove-row>Excluir</button>
-              </td>
+      <div class="table-scroll">
+        <table class="rdo-formset-table">
+          <thead>
+            <tr>
+              <th style="width: 190px;">Tipo</th>
+              <th>Descrição</th>
+              <th>Observações</th>
+              <th style="width: 60px;">Excluir</th>
             </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <button type="button" data-add-row>Adicionar linha</button>
+          </thead>
+          <tbody data-formset-body>
+            {% for entry_form in occurrence_formset %}
+              <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
+                <td>{{ entry_form.id }}{{ entry_form.occurrence_type.errors }}{{ entry_form.occurrence_type }}</td>
+                <td>{{ entry_form.description.errors }}{{ entry_form.description }}</td>
+                <td>{{ entry_form.notes.errors }}{{ entry_form.notes }}</td>
+                <td style="text-align: center;">
+                  <span style="display: none;">{{ entry_form.DELETE }}</span>
+                  <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18"/>
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                      <path d="M10 11v6M14 11v6"/>
+                    </svg>
+                  </button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       <script type="text/template" id="occurrences-empty-form">
         <tr data-form-row data-existing="false">
           <td>{{ occurrence_formset.empty_form.id }}{{ occurrence_formset.empty_form.occurrence_type.errors }}{{ occurrence_formset.empty_form.occurrence_type }}</td>
           <td>{{ occurrence_formset.empty_form.description.errors }}{{ occurrence_formset.empty_form.description }}</td>
           <td>{{ occurrence_formset.empty_form.notes.errors }}{{ occurrence_formset.empty_form.notes }}</td>
-          <td>
+          <td style="text-align: center;">
             <span style="display: none;">{{ occurrence_formset.empty_form.DELETE }}</span>
-            <button type="button" data-remove-row>Excluir</button>
+            <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 6h18"/>
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                <path d="M10 11v6M14 11v6"/>
+              </svg>
+            </button>
           </td>
         </tr>
       </script>
-    </div>
+    </section>
 
-    <div class="card" data-formset data-prefix="materials">
-      <h2>Materiais aplicados</h2>
+    <section class="card" data-formset data-prefix="materials">
+      <div class="section-heading">
+        <h2>Materiais aplicados</h2>
+        <button type="button" class="button sm" data-add-row>+ Adicionar linha</button>
+      </div>
       {{ material_formset.non_form_errors }}
       {{ material_formset.management_form }}
-      <table>
-        <thead>
-          <tr>
-            <th>Material</th>
-            <th>Local</th>
-            <th>Quantidade</th>
-            <th>Unidade</th>
-            <th>Observações</th>
-            <th>Excluir</th>
-          </tr>
-        </thead>
-        <tbody data-formset-body>
-          {% for entry_form in material_formset %}
-            <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
-              <td>{{ entry_form.id }}{{ entry_form.item.errors }}{{ entry_form.item }}</td>
-              <td>{{ entry_form.location.errors }}{{ entry_form.location }}</td>
-              <td>{{ entry_form.quantity.errors }}{{ entry_form.quantity }}</td>
-              <td>{{ entry_form.unit_snapshot.errors }}{{ entry_form.unit_snapshot }}</td>
-              <td>{{ entry_form.notes.errors }}{{ entry_form.notes }}</td>
-              <td>
-                <span style="display: none;">{{ entry_form.DELETE }}</span>
-                <button type="button" data-remove-row>Excluir</button>
-              </td>
+      <div class="table-scroll">
+        <table class="rdo-formset-table">
+          <thead>
+            <tr>
+              <th>Material</th>
+              <th style="width: 185px;">Local</th>
+              <th style="width: 120px;">Quantidade</th>
+              <th style="width: 95px;">Unidade</th>
+              <th>Observações</th>
+              <th style="width: 60px;">Excluir</th>
             </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <button type="button" data-add-row>Adicionar linha</button>
+          </thead>
+          <tbody data-formset-body>
+            {% for entry_form in material_formset %}
+              <tr data-form-row data-existing="{{ entry_form.instance.pk|yesno:'true,false' }}">
+                <td>{{ entry_form.id }}{{ entry_form.item.errors }}{{ entry_form.item }}</td>
+                <td>{{ entry_form.location.errors }}{{ entry_form.location }}</td>
+                <td>{{ entry_form.quantity.errors }}{{ entry_form.quantity }}</td>
+                <td>{{ entry_form.unit_snapshot.errors }}{{ entry_form.unit_snapshot }}</td>
+                <td>{{ entry_form.notes.errors }}{{ entry_form.notes }}</td>
+                <td style="text-align: center;">
+                  <span style="display: none;">{{ entry_form.DELETE }}</span>
+                  <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18"/>
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                      <path d="M10 11v6M14 11v6"/>
+                    </svg>
+                  </button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       <script type="text/template" id="materials-empty-form">
         <tr data-form-row data-existing="false">
           <td>{{ material_formset.empty_form.id }}{{ material_formset.empty_form.item.errors }}{{ material_formset.empty_form.item }}</td>
@@ -196,15 +267,25 @@
           <td>{{ material_formset.empty_form.quantity.errors }}{{ material_formset.empty_form.quantity }}</td>
           <td>{{ material_formset.empty_form.unit_snapshot.errors }}{{ material_formset.empty_form.unit_snapshot }}</td>
           <td>{{ material_formset.empty_form.notes.errors }}{{ material_formset.empty_form.notes }}</td>
-          <td>
+          <td style="text-align: center;">
             <span style="display: none;">{{ material_formset.empty_form.DELETE }}</span>
-            <button type="button" data-remove-row>Excluir</button>
+            <button type="button" class="icon-btn danger" data-remove-row title="Excluir linha" aria-label="Excluir">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 6h18"/>
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                <path d="M10 11v6M14 11v6"/>
+              </svg>
+            </button>
           </td>
         </tr>
       </script>
-    </div>
+    </section>
 
-    <button type="submit">Salvar diário</button>
+    <div class="sticky-actions">
+      <a class="button" href="{% url 'rdo:project_rdo_list' project.id %}">Cancelar</a>
+      <button type="submit" class="button primary">Salvar diário</button>
+    </div>
   </form>
 
   {{ material_units|json_script:"material-units" }}
@@ -270,7 +351,11 @@
             var rowHtml = template.innerHTML.replace(/__prefix__/g, index);
             body.insertAdjacentHTML("beforeend", rowHtml);
             totalInput.value = index + 1;
-            bindRow(body.lastElementChild);
+            var addedRow = body.lastElementChild;
+            if (window.ObrasysAsyncSearch && addedRow) {
+              window.ObrasysAsyncSearch.enhance(addedRow);
+            }
+            bindRow(addedRow);
           });
         }
       });

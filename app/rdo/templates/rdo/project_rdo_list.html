@@ -1,45 +1,55 @@
 {% extends "billing/base.html" %}
 
-{% block title %}RDO - {{ project.name }}{% endblock %}
+{% block title %}Di&aacute;rio de Obras (RDO) · {{ project.name }} | Obrasys{% endblock %}
 {% block back_url %}{% url 'billing:project_detail' project.id %}{% endblock %}
 
 {% block content %}
-  <h1>RDO - {{ project.name }}</h1>
-  <p class="muted">Diário de Obras e Livro de Ordem</p>
-
-  <div class="actions">
-    <a href="{% url 'billing:project_detail' project.id %}">Voltar para obra</a>
-    <a href="{% url 'rdo:daily_log_new' project.id %}">Novo diário</a>
-    <a href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Di&aacute;rio de Obras (RDO)</h1>
+      <p class="page-subtitle">Obra: <strong>{{ project.name }}</strong> &middot; Registro di&aacute;rio de equipes, atividades, ocorr&ecirc;ncias e materiais</p>
+    </div>
+    <div class="actions" style="margin: 0;">
+      <a class="button primary" href="{% url 'rdo:daily_log_new' project.id %}">+ Novo di&aacute;rio</a>
+      <a class="button" href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
+    </div>
   </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Data</th>
-        <th>Responsável</th>
-        <th>Resumo</th>
-        <th>Ações</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for daily_log in daily_logs %}
-        <tr>
-          <td>{{ daily_log.log_date|date:"d/m/Y" }}</td>
-          <td>{{ daily_log.responsible_name }}</td>
-          <td>
-            {{ daily_log.team_entries_count }} equipe(s),
-            {{ daily_log.activity_entries_count }} atividade(s),
-            {{ daily_log.occurrences_count }} ocorrência(s),
-            {{ daily_log.material_entries_count }} material(is)
-          </td>
-          <td><a href="{% url 'rdo:daily_log_detail' daily_log.id %}">Abrir</a></td>
-        </tr>
-      {% empty %}
-        <tr>
-          <td colspan="4">Nenhum diário cadastrado.</td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <section class="card">
+    <div class="section-heading">
+      <h2>Di&aacute;rios registrados</h2>
+      <span class="status-pill status-pill-neutral">{{ daily_logs|length }} registro(s)</span>
+    </div>
+    <div class="table-scroll">
+      <table class="stock-data-table">
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Respons&aacute;vel</th>
+            <th>Resumo do dia</th>
+            <th>A&ccedil;&otilde;es</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for daily_log in daily_logs %}
+            <tr>
+              <td><strong>{{ daily_log.log_date|date:"d/m/Y" }}</strong></td>
+              <td>{{ daily_log.responsible_name|default:"-" }}</td>
+              <td>
+                <span class="status-pill status-pill-neutral">{{ daily_log.team_entries_count }} equipe(s)</span>
+                <span class="status-pill status-pill-neutral">{{ daily_log.activity_entries_count }} atividade(s)</span>
+                <span class="status-pill {% if daily_log.occurrences_count %}status-pill-warning{% else %}status-pill-neutral{% endif %}">{{ daily_log.occurrences_count }} ocorr&ecirc;ncia(s)</span>
+                <span class="status-pill status-pill-info">{{ daily_log.material_entries_count }} material(is)</span>
+              </td>
+              <td><a class="button sm primary" href="{% url 'rdo:daily_log_detail' daily_log.id %}">Abrir</a></td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="4">Nenhum di&aacute;rio cadastrado.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
 {% endblock %}
