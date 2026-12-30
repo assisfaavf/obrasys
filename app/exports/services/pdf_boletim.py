@@ -31,6 +31,7 @@ from utils.pdf import convert_docx_to_pdf
 TABLE_WIDTH_PCT = 4750
 HEADER_FONT_SIZE_PT = 8
 BODY_FONT_SIZE_PT = 7.5
+PDF_FONT_FAMILY = "Liberation Sans"
 PORTRAIT_TEMPLATE_NAME = "modelo_boletim.docx"
 LANDSCAPE_TEMPLATE_NAME = "modelo_boletim_landscape.docx"
 DEFAULT_PDF_TIMEOUT_SECONDS = 60
@@ -43,6 +44,9 @@ COMPANY_HEADER_LINES = (
 )
 COMPANY_LEGAL_NAME = "F A ALVES VASCONCELOS LTDA."
 SIGNATURE_BOX_HEIGHT_TWIPS = 3400  # ~6.0 cm tall signature area
+LOGO_LEFT_CM = -0.59
+LOGO_WIDTH_CM = 4.64
+LOGO_RIGHT_CM = LOGO_LEFT_CM + LOGO_WIDTH_CM  # 4.05 cm
 
 FINANCIAL_STATUS_LABELS = {
     FinancialStatus.OPEN: "Em aberto",
@@ -82,52 +86,70 @@ def _location_str(line) -> str:
     return f"{location} | {reference}"
 
 
+def _apply_document_font(document: Document) -> None:
+    normal_style = document.styles["Normal"]
+    normal_style.font.name = PDF_FONT_FAMILY
+    normal_style.font.size = Pt(9)
+
+
 def _configure_header(document: Document, layout: str) -> None:
-    """Adiciona os dados institucionais ao cabeçalho preservando a logo e a linha divisória na posição original."""
+    """Centraliza verticalmente logo + dados institucionais e centraliza a razão social sob a logo."""
     if not document.sections:
         return
 
     section = document.sections[0]
+    if layout == "portrait" and section.right_margin < Cm(1.0):
+        section.right_margin = Cm(1.2)
+    section.header_distance = Cm(0.75)
+    section.top_margin = Cm(3.75) if layout == "landscape" else Cm(3.85)
+
     header = section.header
     if not header.paragraphs:
         return
 
-    # Mantém a distância do topo suficiente para o cabeçalho completo (logo + dados + razão social + linha)
-    section.top_margin = Cm(3.6) if layout == "landscape" else Cm(3.7)
-    if layout == "portrait" and section.right_margin < Cm(1.0):
-        section.right_margin = Cm(1.2)
-
     logo_para = header.paragraphs[0]
     logo_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    logo_para.paragraph_format.left_indent = Cm(4.6)
-    logo_para.paragraph_format.space_after = Pt(2)
-    logo_para.paragraph_format.line_spacing = 1.08
+    logo_para.paragraph_format.left_indent = Cm(4.65)
+    logo_para.paragraph_format.space_before = Pt(4)
+    logo_para.paragraph_format.space_after = Pt(4)
+    logo_para.paragraph_format.line_spacing = 1.15
+
+    # Centraliza a logo verticalmente em relação ao bloco de 4 linhas institucionais
+    for anchor in logo_para._p.findall(".//" + qn("wp:anchor")):
+        pos_v = anchor.find(qn("wp:positionV"))
+        if pos_v is not None:
+            offset_el = pos_v.find(qn("wp:posOffset"))
+            if offset_el is not None:
+                offset_el.text = str(int(Cm(-0.08)))
 
     for idx, line_text in enumerate(COMPANY_HEADER_LINES):
         run = logo_para.add_run(line_text)
         run.bold = True
-        run.font.name = "DejaVu Sans"
+        run.font.name = PDF_FONT_FAMILY
         run.font.size = Pt(8.5)
         if idx < len(COMPANY_HEADER_LINES) - 1:
             run.add_break()
 
+    # Centraliza o nome fantasia/razão social exatamente sob a largura da logo ([-0.59cm .. +4.05cm])
+    usable_width = section.page_width - section.left_margin - section.right_margin
     legal_para = header.paragraphs[1] if len(header.paragraphs) > 1 else header.add_paragraph("")
-    legal_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    legal_para.paragraph_format.left_indent = Cm(-0.55)
-    legal_para.paragraph_format.space_before = Pt(6)
+    legal_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    legal_para.paragraph_format.left_indent = Cm(LOGO_LEFT_CM)
+    legal_para.paragraph_format.right_indent = max(int(usable_width - Cm(LOGO_RIGHT_CM)), 0)
+    legal_para.paragraph_format.space_before = Pt(4)
     legal_para.paragraph_format.space_after = Pt(4)
     legal_run = legal_para.add_run(COMPANY_LEGAL_NAME)
     legal_run.bold = False
-    legal_run.font.name = "DejaVu Sans"
-    legal_run.font.size = Pt(9.5)
+    legal_run.font.name = PDF_FONT_FAMILY
+    legal_run.font.size = Pt(8.0)
 
-    # Ajusta levemente a linha divisória (Conector reto) para ficar logo abaixo da razão social
+    # Posiciona a linha divisória logo abaixo da razão social, balanceando a margem superior e inferior do cabeçalho
     for anchor in legal_para._p.findall(".//" + qn("wp:anchor")):
         pos_v = anchor.find(qn("wp:positionV"))
         if pos_v is not None:
             offset_el = pos_v.find(qn("wp:posOffset"))
             if offset_el is not None:
-                offset_el.text = str(int(Cm(0.55)))
+                offset_el.text = str(int(Cm(0.58)))
 
 
 def _add_signature_table(document: Document, layout: str) -> None:
@@ -225,11 +247,13 @@ def _clear_body_keep_sectpr(document: Document) -> None:
         body.append(sect_pr)
 
 
-def _add_heading(document: Document, text: str) -> None:
+def _add_heading(document: Document, text: str, *, font_size_pt: float = 10.5) -> None:
     paragraph = document.add_paragraph(text)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     for run in paragraph.runs:
         run.bold = True
+        run.font.name = PDF_FONT_FAMILY
+        run.font.size = Pt(font_size_pt)
 
 
 def _add_top_body_spacing(document: Document) -> None:
@@ -337,6 +361,7 @@ def _format_cell_paragraph(paragraph, *, font_size_pt: float, bold: bool, alignm
     paragraph_format.right_indent = Pt(0)
     for run in paragraph.runs:
         run.bold = bold
+        run.font.name = PDF_FONT_FAMILY
         run.font.size = Pt(font_size_pt)
 
 
@@ -544,13 +569,14 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
     columns = _column_config(layout)
 
     _add_top_body_spacing(document)
-    _add_heading(document, f"BOLETIM DE MEDIÇÃO — {period.project.name}")
+    _add_heading(document, f"BOLETIM DE MEDIÇÃO — {period.project.name}", font_size_pt=12)
     _add_heading(
         document,
         (
             f"MEDIÇÃO {period.number:02d} | REF {period.ref_month:%m/%Y} | "
             f"PERÍODO {period.start_date:%d/%m/%Y} A {period.end_date:%d/%m/%Y}"
         ),
+        font_size_pt=10,
     )
     document.add_paragraph("")
 
@@ -690,6 +716,7 @@ def generate_pdf_boletim(period_id: int, layout: str = "landscape", *, created_b
             temp_docx_path = tmp_dir_path / f"boletim_{period.id}.docx"
 
             document = Document(str(template_path))
+            _apply_document_font(document)
             _configure_header(document, normalized_layout)
             _clear_body_keep_sectpr(document)
             _render_docx_content(document, period, normalized_layout)

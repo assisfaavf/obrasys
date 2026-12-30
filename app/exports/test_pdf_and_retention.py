@@ -136,17 +136,21 @@ class BoletimPdfSiengeDecouplingAndRetentionTests(TestCase):
 
         def fake_convert_docx_to_pdf(docx_path: Path, outdir: Path, *, timeout=None) -> Path:
             from docx import Document
+            from docx.enum.text import WD_ALIGN_PARAGRAPH
             from docx.oxml.ns import qn
 
             self.assertTrue(docx_path.is_file())
             self.assertIsNotNone(timeout)
             doc = Document(str(docx_path))
-            header_text = "\n".join(p.text for p in doc.sections[0].header.paragraphs)
+            self.assertEqual(doc.styles["Normal"].font.name, "Liberation Sans")
+            header_paras = doc.sections[0].header.paragraphs
+            header_text = "\n".join(p.text for p in header_paras)
             self.assertIn("RUA CONSELHEIRO RODRIGUES JUNIOR, 359, CENTRO - SOBRAL - CE.", header_text)
             self.assertIn("FONE: (88) 988021038 - EMAIL: spateeng@gmail.com", header_text)
             self.assertIn("C.G.C.: 23.471.824/0001 - 45", header_text)
             self.assertIn("C.G.F. : 06.853.399 - 3", header_text)
             self.assertIn("F A ALVES VASCONCELOS LTDA.", header_text)
+            self.assertEqual(header_paras[1].alignment, WD_ALIGN_PARAGRAPH.CENTER)
             sig_table = doc.tables[-1]
             sig_tr_height = sig_table.rows[1]._tr.find(".//" + qn("w:trHeight"))
             self.assertIsNotNone(sig_tr_height)
