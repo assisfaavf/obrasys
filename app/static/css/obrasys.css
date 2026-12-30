@@ -1130,6 +1130,9 @@ td.cell-excess {
   color: var(--danger);
   font-weight: 700;
   background: #fff5f5;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 tbody tr:hover > td.cell-excess { background: #fee2e2; }
 
@@ -1214,6 +1217,271 @@ tbody tr:hover > td.cell-excess { background: #fee2e2; }
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
+}
+
+/* ==========================================================================
+   WORKFLOW STEPPER, TABS, ACCORDIONS & EXPORT TOOLBAR (UI-2)
+   ========================================================================== */
+
+.workflow-stepper {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0.85rem 0 0;
+  border-top: 1px solid var(--line);
+}
+.workflow-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  min-width: 0;
+}
+.workflow-step-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1.5px solid var(--line-strong);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.workflow-step-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.workflow-step-label {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workflow-step-time {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.workflow-step.is-done {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+}
+.workflow-step.is-done .workflow-step-dot {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #ffffff;
+}
+.workflow-step.is-done .workflow-step-label { color: var(--ok); }
+.workflow-step.is-current {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  box-shadow: var(--shadow-xs);
+}
+.workflow-step.is-current .workflow-step-dot {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
+}
+.workflow-step.is-current .workflow-step-label { color: var(--brand); }
+
+/* Tabs */
+.ui-tabs-container {
+  margin-top: 1.15rem;
+}
+.ui-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1rem;
+}
+.ui-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.65rem 0.95rem;
+  border: 0;
+  border-bottom: 2.5px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.89rem;
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+.ui-tab:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+  border-color: transparent;
+}
+.ui-tab.is-active,
+.ui-tab[aria-selected="true"] {
+  color: var(--brand);
+  border-bottom-color: var(--brand);
+  background: var(--paper);
+}
+.ui-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.25rem;
+  padding: 0 0.38rem;
+  border-radius: 999px;
+  background: var(--neutral-soft);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ui-tab.is-active .ui-tab-count {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.ui-tab-panel[hidden] { display: none; }
+
+/* Collapsible Admin/Secondary Accordions */
+details.admin-accordion {
+  padding: 0;
+  overflow: hidden;
+}
+details.admin-accordion > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.95rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-weight: 680;
+  color: var(--ink);
+  background: var(--surface-subtle);
+  user-select: none;
+}
+details.admin-accordion > summary::-webkit-details-marker { display: none; }
+details.admin-accordion > summary::after {
+  content: "+";
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1;
+}
+details.admin-accordion[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+details.admin-accordion[open] > summary::after {
+  content: "−";
+}
+.admin-accordion-body {
+  padding: 1.15rem 1.25rem;
+}
+
+/* Export Toolbar */
+.export-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  padding: 0.75rem 1rem;
+  margin: 0.85rem 0 1.15rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+.export-toolbar-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.export-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.export-group select {
+  padding: 0.34rem 0.55rem;
+  font-size: 0.84rem;
+}
+
+/* Workflow action cards */
+.workflow-action-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.9rem;
+  margin: 0.85rem 0 1.15rem;
+}
+.workflow-action-box {
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.workflow-action-box.is-primary {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+}
+.workflow-action-box.is-danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+.workflow-action-box textarea {
+  width: 100%;
+}
+
+/* Django as_p tidy grid */
+.django-form-grid p {
+  margin: 0 0 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+.django-form-grid p label {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.django-form-grid p input:not([type="checkbox"]):not([type="radio"]),
+.django-form-grid p select,
+.django-form-grid p textarea {
+  width: 100%;
+}
+
+tr.receivable-overdue-row td {
+  background: #fff7f7;
+}
+tbody tr.receivable-overdue-row:hover > td {
+  background: #fee2e2;
+}
+
+@media (max-width: 820px) {
+  .workflow-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .page [data-material-query]:not([hidden]) {

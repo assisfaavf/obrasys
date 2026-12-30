@@ -5,38 +5,49 @@
 {% block back_url %}{% url 'billing:project_list' %}{% endblock %}
 
 {% block content %}
-  <h1>{{ project.name }}</h1>
-  <p class="muted">Cliente: {{ project.client.name }} | Situa&ccedil;&atilde;o: {{ project.get_status_display }}</p>
+  <div class="page-header">
+    <div class="page-header-text">
+      <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+        <h1 style="margin: 0;">{{ project.name }}</h1>
+        <span class="status-pill {{ project.status|project_status_pill }}">{{ project.status|project_status_label }}</span>
+      </div>
+      <p class="page-subtitle" style="margin-top: 0.3rem;">Cliente: <strong>{{ project.client.name }}</strong></p>
+    </div>
 
-  <div class="actions">
-    {% if perms.billing.add_measurementperiod %}
-      <a href="{% url 'billing:measurement_new' project.id %}">Nova medi&ccedil;&atilde;o</a>
-    {% endif %}
-    {% if perms.stock.view_stockbalance %}
-      <a href="{% url 'stock:project_stock' project.id %}">Estoque da obra</a>
-    {% endif %}
-    {% if perms.billing.view_predefinedenvironment %}
-      <a href="{% url 'billing:predefined_environment_list' project.id %}">Ambientes predefinidos</a>
-    {% endif %}
-    {% if perms.rdo.view_dailyworklog %}
-      <a href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras (RDO)</a>
-    {% endif %}
-    {% if perms.rdo.view_projectworkorderinfo %}
-      <a href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
-    {% endif %}
-    {% if perms.exports.add_measurementexport %}
+    <div class="actions" style="margin: 0;">
+      {% if perms.billing.add_measurementperiod %}
+        <a class="button primary" href="{% url 'billing:measurement_new' project.id %}">+ Nova medi&ccedil;&atilde;o</a>
+      {% endif %}
+      {% if perms.stock.view_stockbalance %}
+        <a class="button" href="{% url 'stock:project_stock' project.id %}">Estoque da obra</a>
+      {% endif %}
+      {% if perms.rdo.view_dailyworklog %}
+        <a class="button" href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras (RDO)</a>
+      {% endif %}
+      {% if perms.billing.view_predefinedenvironment %}
+        <a class="button" href="{% url 'billing:predefined_environment_list' project.id %}">Ambientes predefinidos</a>
+      {% endif %}
+      {% if perms.rdo.view_projectworkorderinfo %}
+        <a class="button" href="{% url 'rdo:work_order' project.id %}">Livro de Ordem</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if perms.exports.add_measurementexport %}
+    <div class="export-toolbar" aria-label="Exporta&ccedil;&atilde;o Sienge Mestre">
+      <span class="export-toolbar-label">Sienge Mestre</span>
       {% if sienge_template_available %}
-        <form method="post" action="{% url 'billing:project_export_sienge_master' project.id %}" style="display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <form method="post" action="{% url 'billing:project_export_sienge_master' project.id %}" class="export-group">
           {% csrf_token %}
-          <button type="submit">Gerar/Atualizar Sienge Mestre</button>
+          <button type="submit" class="button sm">Gerar/Atualizar Sienge Mestre</button>
           {% if sienge_master_status %}
             {% if sienge_master_status.status == "UP_TO_DATE" %}
-              <span class="status-pill status-pill-ok" title="Ultima geracao: {{ sienge_master_status.last_generated_at|date:'d/m/Y H:i' }}">
+              <span class="status-pill status-pill-ok" title="Última geração: {{ sienge_master_status.last_generated_at|date:'d/m/Y H:i' }}">
                 Sienge Mestre atualizado ({{ sienge_master_status.last_generated_at|date:"d/m/Y H:i" }})
               </span>
             {% elif sienge_master_status.is_stale %}
               <span class="status-pill status-pill-warn">
-                {{ sienge_master_status.label }}{% if sienge_master_status.last_generated_at %} (ultimo: {{ sienge_master_status.last_generated_at|date:"d/m/Y H:i" }}){% endif %}
+                {{ sienge_master_status.label }}{% if sienge_master_status.last_generated_at %} (&uacute;ltimo: {{ sienge_master_status.last_generated_at|date:"d/m/Y H:i" }}){% endif %}
               </span>
             {% endif %}
           {% endif %}
@@ -44,12 +55,14 @@
       {% else %}
         <span class="errors">{{ sienge_template_error }}</span>
       {% endif %}
-    {% endif %}
-  </div>
+    </div>
+  {% endif %}
 
   {% if dashboard.has_any_section %}
     <section class="dashboard-section" aria-labelledby="painel-executivo">
-      <h2 id="painel-executivo">Painel executivo da obra</h2>
+      <div class="section-heading">
+        <h2 id="painel-executivo">Painel executivo da obra</h2>
+      </div>
       <div class="kpi-grid">
         {% if dashboard.include_billing %}
           <article class="kpi-card">
@@ -64,7 +77,7 @@
             </p>
           </article>
 
-          <article class="kpi-card">
+          <article class="kpi-card kpi-card-ok">
             <span class="kpi-label">Faturado vs. Recebido</span>
             <strong class="kpi-value">{{ dashboard.billing.received_total|br_money }}</strong>
             <div class="kpi-progress" aria-hidden="true">
@@ -122,189 +135,222 @@
           </article>
         {% endif %}
       </div>
-
-      {% if dashboard.include_billing and dashboard.billing.alert_items %}
-        <div class="card">
-          <h3>Itens pr&oacute;ximos ou acima de 100% (alerta de excedente)</h3>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>EAP</th>
-                  <th>Descri&ccedil;&atilde;o</th>
-                  <th>Contratado</th>
-                  <th>Medido</th>
-                  <th>Excedente</th>
-                  <th>% Execu&ccedil;&atilde;o</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for item in dashboard.billing.alert_items %}
-                  <tr>
-                    <td>{{ item.eap_code }}</td>
-                    <td>{{ item.description }}</td>
-                    <td>{{ item.qty_contracted|br_decimal:2 }} {{ item.unit_code }}</td>
-                    <td>{{ item.measured_qty|br_decimal:2 }} {{ item.unit_code }}</td>
-                    <td>{% if item.excess_qty > 0 %}<span class="errors">{{ item.excess_qty|br_decimal:2 }} {{ item.unit_code }}</span>{% else %}-{% endif %}</td>
-                    <td><strong>{{ item.percent|br_decimal:1 }}%</strong></td>
-                    <td>
-                      {% if item.is_exceeded %}
-                        <span class="status-pill status-pill-danger">Excedido</span>
-                      {% else %}
-                        <span class="status-pill status-pill-warning">Pr&oacute;ximo do limite</span>
-                      {% endif %}
-                    </td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      {% endif %}
-
-      {% if dashboard.include_stock and dashboard.stock.pending_items %}
-        <div class="card">
-          <h3>Pend&ecirc;ncias de estoque das medi&ccedil;&otilde;es</h3>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Medi&ccedil;&atilde;o</th>
-                  <th>Item</th>
-                  <th>Motivo da pend&ecirc;ncia</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for posting in dashboard.stock.pending_items %}
-                  <tr>
-                    <td>
-                      {% if perms.billing.view_measurementperiod %}
-                        <a href="{% url 'billing:measurement_detail' posting.line.period_id %}">Medi&ccedil;&atilde;o {{ posting.line.period.number }}</a>
-                      {% else %}
-                        Medi&ccedil;&atilde;o {{ posting.line.period.number }}
-                      {% endif %}
-                    </td>
-                    <td>{{ posting.line.item|default:posting.line.extra_description }}</td>
-                    <td>{{ posting.pending_reason }}</td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-          <p><a href="{% url 'stock:project_stock' project.id %}">Abrir estoque da obra para conciliar &rarr;</a></p>
-        </div>
-      {% endif %}
-
-      {% if dashboard.include_rdo and dashboard.rdo.recent_logs %}
-        <div class="card">
-          <h3>&Uacute;ltimos Di&aacute;rios de Obra (RDO)</h3>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Data</th>
-                  <th>Respons&aacute;vel</th>
-                  <th>Equipes</th>
-                  <th>Atividades</th>
-                  <th>Materiais</th>
-                  <th>Ocorr&ecirc;ncias</th>
-                  <th>A&ccedil;&otilde;es</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for log in dashboard.rdo.recent_logs %}
-                  <tr>
-                    <td>{{ log.log_date|date:"d/m/Y" }}</td>
-                    <td>{{ log.responsible_name|default:"-" }}</td>
-                    <td>{{ log.team_entries_count }}</td>
-                    <td>{{ log.activity_entries_count }}</td>
-                    <td>{{ log.material_entries_count }}</td>
-                    <td>{{ log.occurrences_count }}</td>
-                    <td><a href="{% url 'rdo:daily_log_detail' log.id %}">Abrir RDO</a></td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      {% endif %}
     </section>
   {% endif %}
 
-  {% if perms.core.change_project %}
-    <div class="card">
-      <h2>Template de locais</h2>
-      <form method="post">
-        {% csrf_token %}
-        {{ template_form.as_p }}
-        <div class="actions">
-          <button type="submit" name="action" value="save_location_template">Salvar template</button>
-          <button type="submit" name="action" value="apply_location_template">Aplicar template</button>
-        </div>
-      </form>
-    </div>
-  {% endif %}
-
-  <div class="card">
-    <h2>Locais do projeto</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Ordem</th>
-          <th>C&oacute;digo</th>
-          <th>Nome</th>
-          <th>Ativo</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for location in locations %}
-          <tr>
-            <td>{{ location.order_index }}</td>
-            <td>{{ location.code }}</td>
-            <td>{{ location.name }}</td>
-            <td>{{ location.is_active|yesno:"Sim,Nao" }}</td>
-          </tr>
-        {% empty %}
-          <tr>
-            <td colspan="4">Sem locais cadastrados.</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
   {% if perms.billing.view_measurementperiod %}
-    <h2 id="medicoes">Medi&ccedil;&otilde;es</h2>
-    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="medicoes">
-    <table>
-      <thead>
-        <tr>
-          <th>N&uacute;mero</th>
-          <th>M&ecirc;s de refer&ecirc;ncia</th>
-          <th>Situa&ccedil;&atilde;o</th>
-          <th>Financeiro</th>
-          <th>Total registrado</th>
-          <th>A&ccedil;&otilde;es</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for period in periods %}
-          <tr>
-            <td>{{ period.number }}</td>
-            <td>{{ period.ref_month|date:"m/Y" }}</td>
-            <td>{{ period.workflow_status }}</td>
-            <td>{{ period.financial_status }}</td>
-            <td>{{ period.total_indexed_snapshot|default:period.total_total_snapshot }}</td>
-            <td><a href="{% url 'billing:measurement_detail' period.id %}">Abrir medi&ccedil;&atilde;o</a></td>
-          </tr>
-        {% empty %}
-          <tr>
-            <td colspan="6">Nenhuma medi&ccedil;&atilde;o cadastrada.</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    </div>
+    <section class="card" aria-labelledby="medicoes">
+      <div class="section-heading">
+        <h2 id="medicoes">Medi&ccedil;&otilde;es</h2>
+        {% if perms.billing.add_measurementperiod %}
+          <a class="button sm primary" href="{% url 'billing:measurement_new' project.id %}">+ Nova medi&ccedil;&atilde;o</a>
+        {% endif %}
+      </div>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="medicoes">
+        <table>
+          <thead>
+            <tr>
+              <th>N&uacute;mero</th>
+              <th>M&ecirc;s de refer&ecirc;ncia</th>
+              <th>Situa&ccedil;&atilde;o</th>
+              <th>Financeiro</th>
+              <th>Vencimento</th>
+              <th class="num">Total registrado</th>
+              <th>A&ccedil;&otilde;es</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for period in periods %}
+              <tr>
+                <td><a href="{% url 'billing:measurement_detail' period.id %}"><strong>Medi&ccedil;&atilde;o {{ period.number }}</strong></a></td>
+                <td>{{ period.ref_month|date:"m/Y" }}</td>
+                <td>
+                  <span class="status-pill {{ period.workflow_status|workflow_pill }}">{{ period.workflow_status|workflow_label }}</span>
+                </td>
+                <td>
+                  <span class="status-pill {{ period.financial_status|financial_pill }}">{{ period.financial_status|financial_label }}</span>
+                </td>
+                <td>{% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}<span class="muted">-</span>{% endif %}</td>
+                <td class="num"><strong>{{ period.total_indexed_snapshot|default:period.total_total_snapshot|br_money }}</strong></td>
+                <td><a class="button sm" href="{% url 'billing:measurement_detail' period.id %}">Abrir medi&ccedil;&atilde;o</a></td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="7">Nenhuma medi&ccedil;&atilde;o cadastrada.</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
   {% endif %}
+
+  {% if dashboard.has_any_section %}
+    {% if dashboard.include_billing and dashboard.billing.alert_items %}
+      <section class="card">
+        <h2>Itens pr&oacute;ximos ou acima de 100% (alerta de excedente)</h2>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>EAP</th>
+                <th>Descri&ccedil;&atilde;o</th>
+                <th class="num">Contratado</th>
+                <th class="num">Medido</th>
+                <th class="num">Excedente</th>
+                <th class="num">% Execu&ccedil;&atilde;o</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in dashboard.billing.alert_items %}
+                <tr>
+                  <td class="mono">{{ item.eap_code }}</td>
+                  <td>{{ item.description }}</td>
+                  <td class="num">{{ item.qty_contracted|br_decimal:2 }} {{ item.unit_code }}</td>
+                  <td class="num">{{ item.measured_qty|br_decimal:2 }} {{ item.unit_code }}</td>
+                  <td class="num">{% if item.excess_qty > 0 %}<span class="errors"><strong>{{ item.excess_qty|br_decimal:2 }} {{ item.unit_code }}</strong></span>{% else %}-{% endif %}</td>
+                  <td class="num"><strong>{{ item.percent|br_decimal:1 }}%</strong></td>
+                  <td>
+                    {% if item.is_exceeded %}
+                      <span class="status-pill status-pill-danger">Excedido</span>
+                    {% else %}
+                      <span class="status-pill status-pill-warning">Pr&oacute;ximo do limite</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if dashboard.include_stock and dashboard.stock.pending_items %}
+      <section class="card">
+        <div class="section-heading">
+          <h2>Pend&ecirc;ncias de estoque das medi&ccedil;&otilde;es</h2>
+          <a class="button sm" href="{% url 'stock:project_stock' project.id %}">Conciliar no estoque &rarr;</a>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Medi&ccedil;&atilde;o</th>
+                <th>Item</th>
+                <th>Motivo da pend&ecirc;ncia</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for posting in dashboard.stock.pending_items %}
+                <tr>
+                  <td>
+                    {% if perms.billing.view_measurementperiod %}
+                      <a href="{% url 'billing:measurement_detail' posting.line.period_id %}"><strong>Medi&ccedil;&atilde;o {{ posting.line.period.number }}</strong></a>
+                    {% else %}
+                      Medi&ccedil;&atilde;o {{ posting.line.period.number }}
+                    {% endif %}
+                  </td>
+                  <td>{{ posting.line.item|default:posting.line.extra_description }}</td>
+                  <td>{{ posting.pending_reason }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if dashboard.include_rdo and dashboard.rdo.recent_logs %}
+      <section class="card">
+        <div class="section-heading">
+          <h2>&Uacute;ltimos Di&aacute;rios de Obra (RDO)</h2>
+          <a class="button sm" href="{% url 'rdo:project_rdo_list' project.id %}">Ver todos os RDOs</a>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Data</th>
+                <th>Respons&aacute;vel</th>
+                <th class="num">Equipes</th>
+                <th class="num">Atividades</th>
+                <th class="num">Materiais</th>
+                <th class="num">Ocorr&ecirc;ncias</th>
+                <th>A&ccedil;&otilde;es</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for log in dashboard.rdo.recent_logs %}
+                <tr>
+                  <td><strong>{{ log.log_date|date:"d/m/Y" }}</strong></td>
+                  <td>{{ log.responsible_name|default:"-" }}</td>
+                  <td class="num">{{ log.team_entries_count }}</td>
+                  <td class="num">{{ log.activity_entries_count }}</td>
+                  <td class="num">{{ log.material_entries_count }}</td>
+                  <td class="num">{{ log.occurrences_count }}</td>
+                  <td><a class="button sm" href="{% url 'rdo:daily_log_detail' log.id %}">Abrir RDO</a></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {% endif %}
+  {% endif %}
+
+  <details class="card admin-accordion"{% if template_form.errors %} open{% endif %}>
+    <summary>
+      <span>Locais da obra e template de locais <span class="status-pill status-pill-neutral" style="margin-left: 0.45rem;">{{ locations|length }} local(is)</span></span>
+    </summary>
+    <div class="admin-accordion-body">
+      {% if perms.core.change_project %}
+        <div style="margin-bottom: 1.35rem; padding-bottom: 1.15rem; border-bottom: 1px solid var(--line);">
+          <h3 style="margin-top: 0;">Template de locais</h3>
+          <form method="post" class="django-form-grid">
+            {% csrf_token %}
+            {{ template_form.as_p }}
+            <div class="actions" style="margin-bottom: 0;">
+              <button type="submit" name="action" value="save_location_template" class="button primary">Salvar template</button>
+              <button type="submit" name="action" value="apply_location_template" class="button">Aplicar template</button>
+            </div>
+          </form>
+        </div>
+      {% endif %}
+
+      <h3 style="margin-top: 0;">Locais cadastrados</h3>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th class="num">Ordem</th>
+              <th>C&oacute;digo</th>
+              <th>Nome</th>
+              <th>Ativo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for location in locations %}
+              <tr>
+                <td class="num">{{ location.order_index }}</td>
+                <td class="mono">{{ location.code }}</td>
+                <td>{{ location.name }}</td>
+                <td>
+                  {% if location.is_active %}
+                    <span class="status-pill status-pill-ok">Sim</span>
+                  {% else %}
+                    <span class="status-pill status-pill-neutral">N&atilde;o</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="4">Sem locais cadastrados.</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </details>
 {% endblock %}
