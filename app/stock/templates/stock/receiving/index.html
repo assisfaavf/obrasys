@@ -57,18 +57,28 @@
     <h2>Recebimentos recentes</h2>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Recebimento</th><th>Origem</th><th>Destino</th><th>Itens</th><th>Situa&ccedil;&atilde;o</th></tr></thead>
+        <thead><tr><th>Recebimento</th><th>Origem</th><th>Destino</th><th>Itens</th><th>Situa&ccedil;&atilde;o</th><th>Downloads</th></tr></thead>
         <tbody>
           {% for receipt in receipts %}
             <tr>
-            <td><a href="{% if project %}{% url 'stock:project_receipt_review' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_review' receipt.pk %}{% endif %}">#{{ receipt.pk }}{% if receipt.invoice_number %} · NF-e {{ receipt.invoice_number }}{% endif %}</a></td>
+              <td><a href="{% if project %}{% url 'stock:project_receipt_review' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_review' receipt.pk %}{% endif %}">#{{ receipt.pk }}{% if receipt.invoice_number %} · NF-e {{ receipt.invoice_number }}{% endif %}</a></td>
               <td>{{ receipt.source }}</td>
-            <td>{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
+              <td>{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
               <td>{{ receipt.item_count }}</td>
               <td>{% if receipt.confirmed_at %}Confirmado{% elif receipt.draft_saved_at %}Rascunho salvo{% else %}A conferir{% endif %}</td>
+              <td>
+                {% if receipt.access_key %}
+                  <a href="{% if project %}{% url 'stock:project_receipt_pdf' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_pdf' receipt.pk %}{% endif %}">PDF</a>
+                  {% if receipt.has_original_xml %}
+                    · <a href="{% if project %}{% url 'stock:project_receipt_xml' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_xml' receipt.pk %}{% endif %}">XML</a>
+                  {% endif %}
+                {% else %}
+                  -
+                {% endif %}
+              </td>
             </tr>
           {% empty %}
-            <tr><td colspan="5">Nenhum recebimento registrado.</td></tr>
+            <tr><td colspan="6">Nenhum recebimento registrado.</td></tr>
           {% endfor %}
         </tbody>
       </table>

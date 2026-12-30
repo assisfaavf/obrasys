@@ -1,3 +1,4 @@
+import logging
 from uuid import uuid4
 
 from django.contrib import messages
@@ -14,7 +15,10 @@ from core.models import Project
 from core.permissions import ensure_project_access, filter_projects_for_user
 from stock.material_matching import identification_unit
 from stock.models import StockLocation, StockReceipt
+from stock.nfe_pdf import generate_nfe_pdf_bytes
 from stock.project_routes import stock_url
+
+logger = logging.getLogger(__name__)
 from stock.receipt_conversion_history import historical_choices
 from stock.receiving import (
     confirm_receipt,
@@ -91,7 +95,9 @@ def receipts_view(request, project_id=None):
                 messages.warning(request, "Este formulario ja gerou um recebimento. Confira o registro existente.")
             return redirect(stock_url(target_project_id, "receipt_review", receipt.pk))
     receipts = StockReceipt.objects.defer("original_xml").select_related("destination").annotate(
-        item_count=Count("items"), destination_count=Count("items__movement__location", distinct=True),
+        item_count=Count("items"),
+        destination_count=Count("items__movement__location", distinct=True),
+        has_original_xml=~Q(original_xml__isnull=True),
     )
     if project:
         receipts = receipts.filter(destination__project=project)
@@ -301,6 +307,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
         "project_id": project_id,
         "receipts_url": stock_url(project_id, "receipts"),
         "xml_url": stock_url(project_id, "receipt_xml", receipt.pk),
+        "pdf_url": stock_url(project_id, "receipt_pdf", receipt.pk),
         "catalog_url": stock_url(project_id, "receipt_review_catalog", receipt.pk, 0),
     })
 
@@ -317,5 +324,31 @@ def receipt_xml_view(request, receipt_id, project_id=None):
         ensure_project_access(request.user, receipt.destination.project_id)
     response = HttpResponse(bytes(receipt.original_xml), content_type="application/xml")
     response["Content-Disposition"] = f'attachment; filename="nfe-{receipt.access_key}.xml"'
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@staff_member_required(login_url="login")
+@permission_required("stock.add_stockmovement", raise_exception=True)
+@require_GET
+def receipt_pdf_view(request, receipt_id, project_id=None):
+    receipts = (
+        StockReceipt.objects.filter(access_key__isnull=False)
+        .select_related("destination__project", "confirmed_by")
+        .prefetch_related("items")
+    )
+    if project_id is not None:
+        receipts = receipts.filter(destination__project_id=project_id)
+    receipt = get_object_or_404(receipts, pk=receipt_id)
+    if receipt.destination.project_id:
+        ensure_project_access(request.user, receipt.destination.project_id)
+    try:
+        pdf_bytes, filename = generate_nfe_pdf_bytes(receipt)
+    except Exception as exc:
+        logger.warning("Falha ao gerar PDF da NF-e do recebimento %s: %s", receipt.pk, exc)
+        messages.error(request, "Não foi possível gerar o PDF da NF-e neste momento. Tente novamente.")
+        return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
     response["Cache-Control"] = "private, no-store"
     return response
