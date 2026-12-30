@@ -280,8 +280,9 @@ def _build_breadcrumbs(namespace: str, url_name: str, nav_project, project_secti
         else:
             crumbs.append({"label": "Estoque", "url": reports_url})
             stock_labels = {
-                "report_by_location": "Saldo por local",
-                "report_by_material": "Saldo por material",
+                "report_by_project": "Estoque por obra",
+                "report_by_location": "Saldos de estoque",
+                "report_by_material": "Saldos de estoque",
                 "report_matrix": "Matriz de saldos",
                 "report_movements": "Extrato de movimentações",
                 "report_price_history": "Histórico de preços",

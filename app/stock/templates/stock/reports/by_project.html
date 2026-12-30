@@ -1,0 +1,134 @@
+{% extends "billing/base.html" %}
+{% load stock_format %}
+
+{% block title %}Estoque por obra | Obrasys{% endblock %}
+{% block back_url %}{% url 'stock:reports_home' %}{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Estoque por obra</h1>
+      <p class="page-subtitle">Saldos segmentados pelos almoxarifados de cada obra autorizada.</p>
+    </div>
+  </div>
+
+  <div class="actions">
+    <a href="{% url 'stock:reports_home' %}">Resumo geral</a>
+    <a href="{% url 'stock:report_by_location' %}">Saldos de estoque</a>
+    <a href="{% url 'stock:report_price_history' %}">Hist&oacute;rico de pre&ccedil;os</a>
+    <a href="{% url 'stock:report_matrix' %}">Matriz de saldos</a>
+    <a href="{% url 'stock:report_movements' %}">Extrato de movimenta&ccedil;&otilde;es</a>
+  </div>
+
+  <div class="kpi-grid">
+    <article class="kpi-card">
+      <span class="kpi-label">Obras exibidas</span>
+      <strong class="kpi-value">{{ report.kpis.projects_count }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Almoxarifados ativos</span>
+      <strong class="kpi-value">{{ report.kpis.warehouses_count }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Itens com saldo</span>
+      <strong class="kpi-value">{{ report.kpis.items_count }}</strong>
+    </article>
+  </div>
+
+  <form method="get" class="card" aria-label="Filtros de estoque por obra">
+    <div class="form-grid">
+      <div class="form-field">
+        <label for="id_project">Obra</label>
+        <select id="id_project" name="project">
+          <option value="">Todas as obras</option>
+          {% for proj in report.projects %}
+            <option value="{{ proj.pk }}"{% if report.selected_project_id == proj.pk %} selected{% endif %}>{{ proj.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="id_material_name">Material</label>
+        <input id="id_material_name" type="search" name="material_name" value="{{ material_name }}" placeholder="Filtrar por nome do material">
+      </div>
+    </div>
+    <div class="actions" style="margin-bottom: 0;">
+      <label style="display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 0.5rem;">
+        <input type="checkbox" name="show_zero" value="1"{% if show_zero %} checked{% endif %}>
+        Mostrar saldos zerados
+      </label>
+      <button type="submit" class="button primary">Filtrar</button>
+      {% if has_filters %}
+        <a href="{% url 'stock:report_by_project' %}">Limpar</a>
+      {% endif %}
+    </div>
+  </form>
+
+  {% if report.sections %}
+    {% for section in report.sections %}
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <h2 style="margin: 0;">{{ section.project.name }}</h2>
+            <p class="muted" style="margin: 0.2rem 0 0;">
+              {{ section.project.client.name }} &middot;
+              {{ section.warehouses_count }} almoxarifado(s) &middot;
+              {{ section.items_count }} item(ns)
+            </p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <a class="button sm primary" href="{{ section.project_stock_url }}">Gerenciar estoque da obra</a>
+            <a class="button sm" href="{{ section.project_balances_url }}">Filtrar almoxarifados</a>
+          </div>
+        </div>
+
+        {% if section.rows %}
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Almoxarifado</th>
+                  <th>Material</th>
+                  <th class="num">Quantidade</th>
+                  <th>Unidade</th>
+                  <th class="num">Pre&ccedil;o atual</th>
+                  <th class="num">Varia&ccedil;&atilde;o</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in section.rows %}
+                  <tr>
+                    <td>{{ row.location_name }}</td>
+                    <td>
+                      {% if row.price_history_url %}
+                        <a href="{{ row.price_history_url }}"><strong>{{ row.material_name }}</strong></a>
+                      {% else %}
+                        <strong>{{ row.material_name }}</strong>
+                      {% endif %}
+                      {% if row.material.is_supply %} <span class="status-pill status-pill-neutral">Insumo</span>{% endif %}
+                    </td>
+                    <td class="num">{{ row.quantity|quantity_for_unit:row.unit }}</td>
+                    <td>{{ row.unit }}</td>
+                    <td class="num">{{ row.current_price_formatted }}</td>
+                    <td class="num">
+                      {% if row.price_direction == "up" %}
+                        <strong class="errors">{{ row.price_delta_formatted }}</strong>
+                      {% elif row.price_direction == "down" %}
+                        <strong class="ok">{{ row.price_delta_formatted }}</strong>
+                      {% else %}
+                        <span class="muted">{{ row.price_delta_formatted }}</span>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="muted" style="margin: 0.5rem 0 0;">Nenhum material com saldo encontrado para esta obra.</p>
+        {% endif %}
+      </section>
+    {% endfor %}
+  {% else %}
+    <div class="empty-state">Nenhuma obra encontrada para os filtros selecionados.</div>
+  {% endif %}
+{% endblock %}

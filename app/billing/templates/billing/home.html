@@ -82,49 +82,4 @@
       <span class="module-action">Abrir or&ccedil;amentos <span aria-hidden="true">&rarr;</span></span>
     </a>
   </div>
-
-  {% if request.user.is_active and request.user.is_staff and perms.core.view_project %}
-    <section class="home-projects" aria-labelledby="my-projects">
-      <div class="section-heading">
-        <h2 id="my-projects">Obras cadastradas</h2>
-        <a class="button sm" href="{% url 'billing:project_list' %}">Ver todas as obras</a>
-      </div>
-      {% if projects %}
-        <ul class="project-shortcuts">
-          {% for project in projects %}
-            <li>
-              <div class="project-shortcut-info">
-                <div class="project-shortcut-title">
-                  <a class="project-name" href="{% url 'billing:project_detail' project.id %}">{{ project.name }}</a>
-                  {% if project.status == "IN_PROGRESS" %}
-                    <span class="status-pill status-pill-info">Em andamento</span>
-                  {% elif project.status == "DONE" %}
-                    <span class="status-pill status-pill-ok">Conclu&iacute;da</span>
-                  {% elif project.status == "PAUSED" %}
-                    <span class="status-pill status-pill-warning">Pausada</span>
-                  {% elif project.status == "PLANNED" %}
-                    <span class="status-pill status-pill-neutral">Planejada</span>
-                  {% endif %}
-                </div>
-                <span class="muted">{{ project.client.name }}</span>
-              </div>
-              <div class="actions">
-                {% if perms.billing.view_measurementperiod %}
-                  <a class="button sm" href="{% url 'billing:project_detail' project.id %}#medicoes">Medi&ccedil;&otilde;es</a>
-                {% endif %}
-                {% if perms.rdo.view_dailyworklog %}
-                  <a class="button sm" href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras</a>
-                {% endif %}
-                {% if perms.stock.view_stockbalance %}
-                  <a class="button sm" href="{% url 'stock:project_stock' project.id %}">Estoque da obra</a>
-                {% endif %}
-              </div>
-            </li>
-          {% endfor %}
-        </ul>
-      {% else %}
-        <div class="empty-state">Nenhuma obra cadastrada para o seu perfil.</div>
-      {% endif %}
-    </section>
-  {% endif %}
 {% endblock %}

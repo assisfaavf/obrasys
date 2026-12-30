@@ -48,7 +48,7 @@ class HomeViewTests(TestCase):
             self.assertContains(response, f'href="{reverse(name)}"')
         self.assertNotContains(response, self.project.name)
 
-    def test_staff_home_offers_project_shortcuts(self):
+    def test_staff_home_shows_modules_without_redundant_project_shortcuts(self):
         self.client.force_login(
             get_user_model().objects.create_superuser(
                 username="equipe",
@@ -59,9 +59,10 @@ class HomeViewTests(TestCase):
 
         response = self.client.get(reverse("billing:home"))
 
-        self.assertContains(response, self.project.name)
-        self.assertContains(response, f'{reverse("billing:project_detail", args=[self.project.pk])}#medicoes')
-        self.assertContains(response, reverse("rdo:project_rdo_list", args=[self.project.pk]))
+        for name in ("billing:project_list", "billing:receivables", "stock:reports_home", "admin:index"):
+            self.assertContains(response, f'href="{reverse(name)}"')
+        self.assertNotContains(response, "Obras cadastradas")
+        self.assertNotContains(response, "Ver todas as obras")
 
 
 class MeasurementCalcTests(TestCase):

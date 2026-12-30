@@ -8,7 +8,9 @@ from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone
 
-from stock.models import Material, StockBalance, StockLocation, StockMovement
+from core.models import Project
+from core.permissions import filter_projects_for_user
+from stock.models import Material, StockBalance, StockLocation, StockLocationType, StockMovement
 from stock.price_history import get_materials_price_summary
 
 NFE_ACCESS_KEY_NOTE_RE = re.compile(r",?\s*chave\s+[0-9]{44}", re.IGNORECASE)
@@ -46,20 +48,29 @@ def _parse_positive_int(value) -> int | None:
 def get_stock_by_location_report(filters: dict) -> dict:
     show_zero = truthy(filters.get("show_zero"))
     raw_location = filters.get("stock_location") or ""
+    raw_material = filters.get("material") or ""
     location_id = _parse_positive_int(raw_location)
-    if raw_location and location_id is None:
-        return {"rows": [], "total_quantity": Decimal("0")}
+    material_id = _parse_positive_int(raw_material)
+    if (raw_location and location_id is None) or (raw_material and material_id is None):
+        return {"rows": [], "total_quantity": Decimal("0"), "unit": ""}
     project_id = _parse_positive_int(filters.get("project_id"))
     materials = _filtered_materials(filters)
-    balances = (
-        StockBalance.objects.select_related("material__unit", "location")
-        .filter(material__in=materials)
-        .order_by(
+    sort_mode = (filters.get("sort") or "").strip().lower()
+    if sort_mode == "material":
+        ordering = ("material__name", "location__location_type", "location__name")
+    elif sort_mode == "location":
+        ordering = ("location__location_type", "location__name", "material__name")
+    else:
+        ordering = (
             "material__category",
             "material__subcategory",
             "material__name",
             "location__name",
         )
+    balances = (
+        StockBalance.objects.select_related("material__unit", "location")
+        .filter(material__in=materials)
+        .order_by(*ordering)
     )
     if project_id:
         balances = balances.filter(location__project_id=project_id)
@@ -72,11 +83,85 @@ def get_stock_by_location_report(filters: dict) -> dict:
     if show_zero and location_id:
         rows.extend(_missing_location_zero_rows(materials, location_id, rows))
         rows.sort(key=lambda row: (row["category"], row["subcategory"], row["material_name"]))
+    elif show_zero and material_id:
+        target_material = materials.filter(id=material_id).first()
+        if target_material is not None:
+            rows.extend(_missing_material_zero_rows(target_material, location_id, rows))
+            rows.sort(key=lambda row: (row["material_name"], row["location_name"]))
     _attach_price_summary(rows, project_id=project_id)
 
+    units = {row["unit"] for row in rows if row.get("unit")}
     return {
         "rows": rows,
         "total_quantity": sum((row["quantity"] for row in rows), Decimal("0")),
+        "unit": next(iter(units)) if len(units) == 1 else "",
+    }
+
+
+def get_stock_by_project_report(user, *, project_id="", material_name="", show_zero=False) -> dict:
+    allowed_projects = list(
+        filter_projects_for_user(
+            Project.objects.select_related("client").order_by("name", "pk"),
+            user,
+        )
+    )
+    parsed_project_id = _parse_positive_int(project_id)
+    if project_id and parsed_project_id is None:
+        target_projects = []
+    elif parsed_project_id is not None:
+        target_projects = [proj for proj in allowed_projects if proj.pk == parsed_project_id]
+    else:
+        target_projects = allowed_projects
+
+    warehouses_by_project: dict[int, list[StockLocation]] = {proj.pk: [] for proj in target_projects}
+    if target_projects:
+        for loc in (
+            StockLocation.objects.filter(
+                location_type=StockLocationType.PROJECT,
+                is_active=True,
+                project__in=target_projects,
+            )
+            .order_by("name", "code")
+        ):
+            warehouses_by_project.setdefault(loc.project_id, []).append(loc)
+
+    sections = []
+    total_warehouses = 0
+    total_items = 0
+    for proj in target_projects:
+        proj_warehouses = warehouses_by_project.get(proj.pk, [])
+        report = get_stock_by_location_report(
+            {
+                "project_id": proj.pk,
+                "material_name": material_name,
+                "show_zero": "1" if show_zero else "",
+            }
+        )
+        rows = report["rows"]
+        total_warehouses += len(proj_warehouses)
+        total_items += len(rows)
+        sections.append(
+            {
+                "project": proj,
+                "warehouses": proj_warehouses,
+                "warehouses_count": len(proj_warehouses),
+                "items_count": len(rows),
+                "total_quantity": report["total_quantity"],
+                "rows": rows,
+                "project_stock_url": reverse("stock:project_stock", args=[proj.pk]),
+                "project_balances_url": reverse("stock:project_stock_balances", args=[proj.pk]),
+            }
+        )
+
+    return {
+        "projects": allowed_projects,
+        "selected_project_id": parsed_project_id or "",
+        "sections": sections,
+        "kpis": {
+            "projects_count": len(target_projects),
+            "warehouses_count": total_warehouses,
+            "items_count": total_items,
+        },
     }
 
 

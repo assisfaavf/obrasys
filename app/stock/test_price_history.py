@@ -229,8 +229,8 @@ class StockPriceHistoryTests(TestCase):
         for url in (
             reverse("stock:project_stock", args=[self.project_a.pk]),
             reverse("stock:project_stock_balances", args=[self.project_a.pk]),
+            reverse("stock:report_by_project"),
             reverse("stock:report_by_location"),
-            reverse("stock:report_by_material"),
         ):
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200)

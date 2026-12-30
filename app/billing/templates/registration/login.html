@@ -12,12 +12,11 @@
 {% block app_topbar %}
   <header class="site-header-minimal">
     <div class="shell header-inner">
-      <a class="brand" href="{% url 'billing:home' %}">
+      <div class="login-brand-mark">
         <span class="brand-logo">
           <img src="{% static 'img/favicon-512.png' %}" alt="SPATE Engenharia" width="512" height="512">
         </span>
-        <span class="brand-name">Obrasys</span>
-      </a>
+      </div>
     </div>
   </header>
 {% endblock %}

@@ -32,6 +32,7 @@ urlpatterns = [
     path("stock/receipts/<int:receipt_id>/xml/", receiving_views.receipt_xml_view, name="receipt_xml"),
     path("stock/receipts/<int:receipt_id>/pdf/", receiving_views.receipt_pdf_view, name="receipt_pdf"),
     path("stock/reports/", views.stock_reports_home_view, name="reports_home"),
+    path("stock/reports/by-project/", views.stock_by_project_report_view, name="report_by_project"),
     path("stock/reports/by-location/", views.stock_by_location_report_view, name="report_by_location"),
     path("stock/reports/by-material/", views.stock_by_material_report_view, name="report_by_material"),
     path("stock/reports/matrix/", views.stock_matrix_report_view, name="report_matrix"),

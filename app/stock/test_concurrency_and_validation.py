@@ -342,14 +342,14 @@ class StockConcurrencyAndValidationTests(TestCase):
     def test_stock_reports_handle_invalid_params_and_missing_show_zero_without_500(self):
         urls = (
             reverse("stock:reports_home"),
+            reverse("stock:report_by_project"),
             reverse("stock:report_by_location"),
-            reverse("stock:report_by_material"),
             reverse("stock:report_matrix"),
             reverse("stock:report_movements"),
         )
         bad_params_list = (
-            {"material": "abc", "stock_location": "xyz", "user": "foo", "show_zero": "1"},
-            {"material": "999999", "stock_location": "999999", "user": "999999", "show_zero": "1"},
+            {"project": "abc", "material": "abc", "stock_location": "xyz", "user": "foo", "show_zero": "1"},
+            {"project": "999999", "material": "999999", "stock_location": "999999", "user": "999999", "show_zero": "1"},
         )
         for url in urls:
             for params in bad_params_list:

@@ -1,29 +1,44 @@
 {% extends "billing/base.html" %}
 
-{% block title %}Relatorios de estoque{% endblock %}
+{% block title %}Estoque Geral | Obrasys{% endblock %}
 
 {% block content %}
-  <h1>Relatorios de estoque</h1>
-
-  <div class="actions">
-    <a href="{% url 'billing:project_list' %}">Estoque por obra</a>
-    <a href="{% url 'stock:report_by_location' %}">Saldo por local</a>
-    <a href="{% url 'stock:report_by_material' %}">Saldo por material</a>
-    <a href="{% url 'stock:report_price_history' %}">Hist&oacute;rico de pre&ccedil;os</a>
-    <a href="{% url 'stock:report_matrix' %}">Matriz de saldos</a>
-    <a href="{% url 'stock:report_movements' %}">Extrato de movimentacoes</a>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Relat&oacute;rios de estoque</h1>
+      <p class="page-subtitle">Vis&atilde;o consolidada de materiais, almoxarifados, pre&ccedil;os e movimenta&ccedil;&otilde;es.</p>
+    </div>
   </div>
 
-  <h2>Resumo geral</h2>
-  <table>
-    <tbody>
-      <tr><th>Materiais ativos</th><td>{{ summary.total_materials }}</td></tr>
-      <tr><th>Locais ativos</th><td>{{ summary.total_locations }}</td></tr>
-      <tr><th>Itens com saldo positivo</th><td>{{ summary.positive_balance_items }}</td></tr>
-      <tr><th>Movimentacoes no periodo</th><td>{{ summary.movement_count }}</td></tr>
-    </tbody>
-  </table>
+  <div class="actions">
+    <a class="button primary" href="{% url 'stock:report_by_project' %}">Estoque por obra</a>
+    <a href="{% url 'stock:report_by_location' %}">Saldos de estoque</a>
+    <a href="{% url 'stock:report_price_history' %}">Hist&oacute;rico de pre&ccedil;os</a>
+    <a href="{% url 'stock:report_matrix' %}">Matriz de saldos</a>
+    <a href="{% url 'stock:report_movements' %}">Extrato de movimenta&ccedil;&otilde;es</a>
+  </div>
 
-  <h2>Ultimas movimentacoes</h2>
-  {% include "stock/reports/_movements_table.html" with rows=summary.latest_movements %}
+  <div class="kpi-grid">
+    <article class="kpi-card">
+      <span class="kpi-label">Materiais ativos</span>
+      <strong class="kpi-value">{{ summary.total_materials }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Locais ativos</span>
+      <strong class="kpi-value">{{ summary.total_locations }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Itens com saldo positivo</span>
+      <strong class="kpi-value">{{ summary.positive_balance_items }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Movimenta&ccedil;&otilde;es no per&iacute;odo</span>
+      <strong class="kpi-value">{{ summary.movement_count }}</strong>
+    </article>
+  </div>
+
+  <section class="card">
+    <h2>&Uacute;ltimas movimenta&ccedil;&otilde;es</h2>
+    {% include "stock/reports/_movements_table.html" with rows=summary.latest_movements %}
+  </section>
 {% endblock %}
