@@ -16,9 +16,9 @@
       <a href="{% url 'stock:project_stock' project.pk %}">Voltar ao estoque da obra</a>
       <a href="{% url 'stock:project_stock_balances' project.pk %}">Saldo por almoxarifado</a>
     {% else %}
-      <a href="{% url 'stock:reports_home' %}">Resumo do estoque</a>
-      <a href="{% url 'stock:report_by_location' %}">Saldo por local</a>
-      <a href="{% url 'stock:report_by_material' %}">Saldo por material</a>
+      <a href="{% url 'stock:reports_home' %}">Resumo geral</a>
+      <a href="{% url 'stock:report_by_project' %}">Estoque por obra</a>
+      <a href="{% url 'stock:report_by_location' %}">Saldos de estoque</a>
     {% endif %}
   </div>
 

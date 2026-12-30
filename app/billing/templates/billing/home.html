@@ -3,77 +3,83 @@
 {% block title %}In&iacute;cio | Obrasys{% endblock %}
 
 {% block content %}
-  <h1>Painel de opera&ccedil;&otilde;es</h1>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Painel de opera&ccedil;&otilde;es</h1>
+      <p class="page-subtitle">Gest&atilde;o integrada de obras, medi&ccedil;&otilde;es, estoque, RDO e financeiro.</p>
+    </div>
+  </div>
+
   <div class="module-grid">
     {% if not request.user.is_authenticated or perms.core.view_project %}
       <a class="module module-works" href="{% url 'billing:project_list' %}">
-        <span class="module-mark" aria-hidden="true">&#9638;</span>
+        <span class="module-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 21h18"/>
+            <path d="M5 21V7l7-4 7 4v14"/>
+            <path d="M9 21v-6h6v6"/>
+          </svg>
+        </span>
         <h2>Obras</h2>
-        <p>Medi&ccedil;&otilde;es, di&aacute;rios de obra e ambientes predefinidos.</p>
+        <p>Medi&ccedil;&otilde;es, di&aacute;rios de obra, estoque por canteiro e ambientes predefinidos.</p>
         <span class="module-action">Abrir obras <span aria-hidden="true">&rarr;</span></span>
       </a>
     {% endif %}
+
     {% if not request.user.is_authenticated or perms.billing.view_measurementperiod %}
       <a class="module module-finance" href="{% url 'billing:receivables' %}">
-        <span class="module-mark" aria-hidden="true">&#36;</span>
+        <span class="module-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <rect x="2" y="5" width="20" height="14" rx="2"/>
+            <path d="M2 10h20"/>
+            <path d="M6 15h4"/>
+          </svg>
+        </span>
         <h2>Contas a Receber</h2>
-        <p>Faturamento, vencimentos, baixas parciais e t&iacute;tulos vencidos.</p>
+        <p>Faturamento, vencimentos, baixas parciais e acompanhamento de t&iacute;tulos vencidos.</p>
         <span class="module-action">Abrir contas a receber <span aria-hidden="true">&rarr;</span></span>
       </a>
     {% endif %}
+
     {% if not request.user.is_authenticated or perms.stock.view_stockbalance %}
       <a class="module module-stock" href="{% url 'stock:reports_home' %}">
-        <span class="module-mark" aria-hidden="true">&#9636;</span>
+        <span class="module-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="m3.3 7 8.7 5 8.7-5"/>
+            <path d="M12 22V12"/>
+          </svg>
+        </span>
         <h2>Estoque</h2>
-        <p>Saldos por local e material, matriz de saldos e movimenta&ccedil;&otilde;es.</p>
+        <p>Saldos por local e material, hist&oacute;rico de pre&ccedil;os, matriz de saldos e movimenta&ccedil;&otilde;es.</p>
         <span class="module-action">Abrir estoque <span aria-hidden="true">&rarr;</span></span>
       </a>
     {% endif %}
-    <a class="module module-admin" href="{% url 'admin:index' %}">
-      <span class="module-mark" aria-hidden="true">&#9881;</span>
-      <h2>Administra&ccedil;&atilde;o</h2>
-      <p>Cadastros, importa&ccedil;&otilde;es e configura&ccedil;&otilde;es do Obrasys.</p>
-      <span class="module-action">Abrir administra&ccedil;&atilde;o <span aria-hidden="true">&rarr;</span></span>
-    </a>
+
+    {% if not request.user.is_authenticated or request.user.is_staff %}
+      <a class="module module-admin" href="{% url 'admin:index' %}">
+        <span class="module-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+        </span>
+        <h2>Administra&ccedil;&atilde;o</h2>
+        <p>Cadastros, importa&ccedil;&otilde;es de or&ccedil;amento, perfis de acesso e configura&ccedil;&otilde;es.</p>
+        <span class="module-action">Abrir administra&ccedil;&atilde;o <span aria-hidden="true">&rarr;</span></span>
+      </a>
+    {% endif %}
+
     <a class="module module-solar" href="{% url 'solar:proposal' %}">
-      <span class="module-mark" aria-hidden="true">&#9728;</span>
+      <span class="module-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </span>
       <h2>Energia Solar</h2>
-      <p>Gere propostas de sistemas fotovoltaicos.</p>
+      <p>Simula&ccedil;&otilde;es e propostas t&eacute;cnicas de sistemas fotovoltaicos.</p>
       <span class="module-action">Abrir or&ccedil;amentos <span aria-hidden="true">&rarr;</span></span>
     </a>
   </div>
-
-  {% if request.user.is_active and request.user.is_staff and perms.core.view_project %}
-    <section class="home-projects" aria-labelledby="my-projects">
-      <div class="section-heading">
-        <h2 id="my-projects">Obras cadastradas</h2>
-        <a href="{% url 'billing:project_list' %}">Ver todas as obras</a>
-      </div>
-      {% if projects %}
-        <ul class="project-shortcuts">
-          {% for project in projects %}
-            <li>
-              <div>
-                <a class="project-name" href="{% url 'billing:project_detail' project.id %}">{{ project.name }}</a>
-                <span class="muted">{{ project.client.name }}</span>
-              </div>
-              <div class="actions">
-                {% if perms.billing.view_measurementperiod %}
-                  <a href="{% url 'billing:project_detail' project.id %}#medicoes">Medi&ccedil;&otilde;es</a>
-                {% endif %}
-                {% if perms.rdo.view_dailyworklog %}
-                  <a href="{% url 'rdo:project_rdo_list' project.id %}">Di&aacute;rio de obras</a>
-                {% endif %}
-                {% if perms.stock.view_stockbalance %}
-                  <a href="{% url 'stock:project_stock' project.id %}">Estoque da obra</a>
-                {% endif %}
-              </div>
-            </li>
-          {% endfor %}
-        </ul>
-      {% else %}
-        <p class="muted">Nenhuma obra cadastrada.</p>
-      {% endif %}
-    </section>
-  {% endif %}
 {% endblock %}

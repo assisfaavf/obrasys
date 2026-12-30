@@ -1,10 +1,25 @@
 {% extends "billing/base.html" %}
+{% load static %}
 
 {% block title %}Entrar | Obrasys{% endblock %}
+{% block body_class %}is-auth-page{% endblock %}
 
+{% block app_sidebar %}{% endblock %}
 {% block header_nav %}{% endblock %}
 {% block header_account %}{% endblock %}
 {% block back_nav %}{% endblock %}
+
+{% block app_topbar %}
+  <header class="site-header-minimal">
+    <div class="shell header-inner">
+      <div class="login-brand-mark">
+        <span class="brand-logo">
+          <img src="{% static 'img/favicon-512.png' %}" alt="SPATE Engenharia" width="512" height="512">
+        </span>
+      </div>
+    </div>
+  </header>
+{% endblock %}
 
 {% block content %}
   <section class="auth-shell" aria-labelledby="login-heading">
@@ -13,13 +28,11 @@
       <p class="muted">Entre com seu usu&aacute;rio e senha para acessar suas obras e m&oacute;dulos autorizados.</p>
 
       {% if request.user.is_authenticated and not request.user.is_staff %}
-        <div class="messages" role="alert">
-          <ul>
-            <li class="warning">
-              Voc&ecirc; est&aacute; conectado como <strong>{{ request.user.get_username }}</strong>, mas esta conta n&atilde;o possui acesso operacional. Entre com outra conta abaixo.
-            </li>
-          </ul>
-        </div>
+        <ul class="messages" role="alert">
+          <li class="warning">
+            Voc&ecirc; est&aacute; conectado como <strong>{{ request.user.get_username }}</strong>, mas esta conta n&atilde;o possui acesso operacional. Entre com outra conta abaixo.
+          </li>
+        </ul>
       {% endif %}
 
       {% if form.non_field_errors %}

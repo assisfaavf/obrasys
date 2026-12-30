@@ -5,83 +5,341 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Obrasys{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/obrasys.css' %}">
+  <link rel="stylesheet" href="{% static 'css/obrasys.css' %}?v=3">
+  <script>
+    (function () {
+      try {
+        if (window.matchMedia("(min-width: 961px)").matches && window.localStorage.getItem("obrasys.sidebarCollapsed") === "1") {
+          document.documentElement.classList.add("sidebar-collapsed", "sidebar-no-transition");
+        }
+      } catch (e) {}
+    })();
+  </script>
 
   <link rel="icon" type="image/png" sizes="192x192" href="{% static 'img/obrasys-192.png' %}">
   <link rel="icon" type="image/webp" sizes="1024x1024" href="{% static 'img/obrasys-logo-capacete-branco.webp' %}">
   <link rel="manifest" href="{% static 'obrasys.webmanifest' %}">
+  {% block extra_head %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#conteudo">Ir para o conte&uacute;do</a>
-  <header class="site-header">
-    <div class="shell header-inner">
-      <a class="brand" href="{% url 'billing:home' %}">
-        <span class="brand-logo">
-          <img src="{% static 'img/favicon-512.png' %}" alt="SPATE Engenharia" width="512" height="512">
-        </span>
-        Obrasys
-      </a>
-      {% block header_nav %}
-        <nav class="topnav" aria-label="Navega&ccedil;&atilde;o principal">
-          <a href="{% url 'billing:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>In&iacute;cio</a>
-          {% if not request.user.is_authenticated or perms.core.view_project %}
-            <a href="{% url 'billing:project_list' %}"{% if request.resolver_match.url_name == 'project_list' %} aria-current="page"{% endif %}>Obras</a>
-          {% endif %}
-          {% if not request.user.is_authenticated or perms.billing.view_measurementperiod %}
-            <a href="{% url 'billing:receivables' %}"{% if request.resolver_match.url_name == 'receivables' %} aria-current="page"{% endif %}>Contas a Receber</a>
-          {% endif %}
-          {% if not request.user.is_authenticated or perms.stock.view_stockbalance %}
-            <a href="{% url 'stock:reports_home' %}"{% if request.resolver_match.url_name == 'reports_home' %} aria-current="page"{% endif %}>Estoque</a>
-          {% endif %}
-          {% if not request.user.is_authenticated or request.user.is_staff %}
-            <a href="{% url 'admin:index' %}">Administra&ccedil;&atilde;o</a>
-          {% endif %}
-        </nav>
-      {% endblock %}
-      {% block header_account %}
-        {% if request.user.is_authenticated %}
-          <div class="account-controls">
-            <span class="account">
-              <strong>{{ request.user.get_username }}</strong>
-              {% if request.user.is_superuser %}
-                <span class="account-role">Admin</span>
-              {% elif request.user.pk %}
-                {% with role=request.user.groups.first %}
-                  {% if role %}
-                    <span class="account-role">{{ role.name }}</span>
-                  {% endif %}
-                {% endwith %}
-              {% endif %}
-            </span>
-            <form method="post" action="{% url 'logout' %}" class="logout-form">
-              {% csrf_token %}
-              <button type="submit" class="button logout-button">Sair</button>
-            </form>
-          </div>
-        {% else %}
-          <a class="button primary" href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Entrar</a>
-        {% endif %}
-      {% endblock %}
-    </div>
-  </header>
 
-  <main id="conteudo" class="shell page">
-    {% block back_nav %}
-      {% if request.resolver_match.url_name != 'home' and request.resolver_match.url_name != 'login' %}
-        <div class="page-back-bar">
-          <a class="button page-back-button" href="{% block back_url %}{% url 'billing:home' %}{% endblock %}" data-obrasys-back>&larr; Voltar</a>
+  <div class="app-shell">
+    {% block app_sidebar %}
+      <div class="sidebar-backdrop" data-sidebar-backdrop aria-hidden="true"></div>
+      <aside class="app-sidebar" aria-label="Menu lateral">
+        <div class="sidebar-brand">
+          <a class="brand brand-sidebar" href="{% url 'billing:home' %}" title="Início">
+            <img class="brand-compact-icon" src="{% static 'img/obrasys-192.png' %}" alt="Obrasys" width="36" height="36">
+            <span class="brand-logo">
+              <img src="{% static 'img/favicon-512.png' %}" alt="SPATE Engenharia" width="512" height="512">
+            </span>
+          </a>
         </div>
-      {% endif %}
+
+        {% block header_nav %}
+          <nav class="sidebar-nav-scroll" aria-label="Navega&ccedil;&atilde;o principal">
+            <div class="sidebar-group">
+              <div class="sidebar-group-title">Navega&ccedil;&atilde;o</div>
+
+              <a class="sidebar-link{% if nav_section == 'home' %} is-active{% endif %}"
+                 href="{% url 'billing:home' %}"
+                 title="Início"
+                 {% if nav_section == 'home' %} aria-current="page"{% endif %}>
+                <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.2"/>
+                  <rect x="14" y="3" width="7" height="7" rx="1.2"/>
+                  <rect x="3" y="14" width="7" height="7" rx="1.2"/>
+                  <rect x="14" y="14" width="7" height="7" rx="1.2"/>
+                </svg>
+                <span class="sidebar-label">In&iacute;cio</span>
+              </a>
+
+              {% if not request.user.is_authenticated or perms.core.view_project %}
+                <a class="sidebar-link{% if nav_section == 'projects' and not nav_project %} is-active{% endif %}"
+                   href="{% url 'billing:project_list' %}"
+                   title="Obras"
+                   {% if request.resolver_match.url_name == 'project_list' %} aria-current="page"{% endif %}>
+                  <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 21h18"/>
+                    <path d="M5 21V7l7-4 7 4v14"/>
+                    <path d="M9 21v-6h6v6"/>
+                    <path d="M9 10h.01M15 10h.01"/>
+                  </svg>
+                  <span class="sidebar-label">Obras</span>
+                </a>
+              {% endif %}
+
+              {% if not request.user.is_authenticated or perms.billing.view_measurementperiod %}
+                <a class="sidebar-link{% if nav_section == 'receivables' %} is-active{% endif %}"
+                   href="{% url 'billing:receivables' %}"
+                   title="Contas a Receber"
+                   {% if nav_section == 'receivables' %} aria-current="page"{% endif %}>
+                  <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="2" y="5" width="20" height="14" rx="2"/>
+                    <path d="M2 10h20"/>
+                    <path d="M6 15h4"/>
+                  </svg>
+                  <span class="sidebar-label">Contas a Receber</span>
+                </a>
+              {% endif %}
+
+              {% if not request.user.is_authenticated or perms.stock.view_stockbalance %}
+                <a class="sidebar-link{% if nav_section == 'stock' %} is-active{% endif %}"
+                   href="{% url 'stock:reports_home' %}"
+                   title="Estoque Geral"
+                   {% if nav_section == 'stock' %} aria-current="page"{% endif %}>
+                  <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+                    <path d="m3.3 7 8.7 5 8.7-5"/>
+                    <path d="M12 22V12"/>
+                  </svg>
+                  <span class="sidebar-label">Estoque Geral</span>
+                </a>
+              {% endif %}
+
+              <a class="sidebar-link{% if nav_section == 'solar' %} is-active{% endif %}"
+                 href="{% url 'solar:proposal' %}"
+                 title="Energia Solar"
+                 {% if nav_section == 'solar' %} aria-current="page"{% endif %}>
+                <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4"/>
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+                </svg>
+                <span class="sidebar-label">Energia Solar</span>
+              </a>
+
+              {% if not request.user.is_authenticated or request.user.is_staff %}
+                <a class="sidebar-link" href="{% url 'admin:index' %}" title="Administração">
+                  <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+                  </svg>
+                  <span class="sidebar-label">Administra&ccedil;&atilde;o</span>
+                </a>
+              {% endif %}
+            </div>
+
+            {% if nav_project %}
+              <div class="sidebar-project-context" aria-label="Navega&ccedil;&atilde;o da obra ativa">
+                <div class="sidebar-project-badge" title="Obra ativa: {{ nav_project.name }}">
+                  <span class="sidebar-project-dot" aria-hidden="true"></span>
+                  <div class="sidebar-project-meta">
+                    <span class="sidebar-project-eyebrow">Obra ativa</span>
+                    <span class="sidebar-project-name">{{ nav_project.name }}</span>
+                  </div>
+                </div>
+
+                {% if perms.core.view_project %}
+                  <a class="sidebar-link{% if nav_project_section == 'overview' %} is-active{% endif %}"
+                     href="{% url 'billing:project_detail' nav_project.pk %}"
+                     title="Visão geral da obra"
+                     {% if nav_project_section == 'overview' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 12h4l3-8 4 16 3-8h4"/>
+                    </svg>
+                    <span class="sidebar-label">Vis&atilde;o geral</span>
+                  </a>
+                {% endif %}
+
+                {% if perms.billing.view_measurementperiod %}
+                  <a class="sidebar-link{% if nav_project_section == 'measurements' %} is-active{% endif %}"
+                     href="{% url 'billing:project_detail' nav_project.pk %}#medicoes"
+                     title="Medições"
+                     {% if nav_project_section == 'measurements' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>
+                      <path d="M14 2v6h6"/>
+                      <path d="M8 13h8M8 17h5"/>
+                    </svg>
+                    <span class="sidebar-label">Medi&ccedil;&otilde;es</span>
+                  </a>
+                {% endif %}
+
+                {% if perms.stock.view_stockbalance %}
+                  <a class="sidebar-link{% if nav_project_section == 'stock' %} is-active{% endif %}"
+                     href="{% url 'stock:project_stock' nav_project.pk %}"
+                     title="Estoque da obra"
+                     {% if nav_project_section == 'stock' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 9 12 4l9 5v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9Z"/>
+                      <path d="M9 21v-7h6v7"/>
+                    </svg>
+                    <span class="sidebar-label">Estoque da obra</span>
+                  </a>
+                {% endif %}
+
+                {% if perms.stock.add_stockmovement %}
+                  <a class="sidebar-link{% if nav_project_section == 'receipts' %} is-active{% endif %}"
+                     href="{% url 'stock:project_receipts' nav_project.pk %}"
+                     title="Recebimentos e NF-e"
+                     {% if nav_project_section == 'receipts' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 3v12"/>
+                      <path d="m7 10 5 5 5-5"/>
+                      <path d="M4 19h16"/>
+                    </svg>
+                    <span class="sidebar-label">Recebimentos / NF-e</span>
+                  </a>
+
+                  <a class="sidebar-link{% if nav_project_section == 'issues' %} is-active{% endif %}"
+                     href="{% url 'stock:project_issues' nav_project.pk %}"
+                     title="Saídas por aplicação"
+                     {% if nav_project_section == 'issues' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 15V3"/>
+                      <path d="m7 8 5-5 5 5"/>
+                      <path d="M4 19h16"/>
+                    </svg>
+                    <span class="sidebar-label">Sa&iacute;das por aplica&ccedil;&atilde;o</span>
+                  </a>
+                {% endif %}
+
+                {% if perms.stock.view_stockbalance %}
+                  <a class="sidebar-link{% if nav_project_section == 'price_history' %} is-active{% endif %}"
+                     href="{% url 'stock:project_price_history' nav_project.pk %}"
+                     title="Histórico de preços"
+                     {% if nav_project_section == 'price_history' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 17l6-6 4 4 8-8"/>
+                      <path d="M17 7h4v4"/>
+                    </svg>
+                    <span class="sidebar-label">Hist&oacute;rico de pre&ccedil;os</span>
+                  </a>
+                {% endif %}
+
+                {% if perms.rdo.view_dailyworklog %}
+                  <a class="sidebar-link{% if nav_project_section == 'rdo' %} is-active{% endif %}"
+                     href="{% url 'rdo:project_rdo_list' nav_project.pk %}"
+                     title="Diário de Obras (RDO)"
+                     {% if nav_project_section == 'rdo' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="4" y="3" width="16" height="18" rx="2"/>
+                      <path d="M8 7h8M8 11h8M8 15h5"/>
+                    </svg>
+                    <span class="sidebar-label">Di&aacute;rio de Obras</span>
+                  </a>
+                {% endif %}
+
+                {% if perms.billing.view_predefinedenvironment %}
+                  <a class="sidebar-link{% if nav_project_section == 'environments' %} is-active{% endif %}"
+                     href="{% url 'billing:predefined_environment_list' nav_project.pk %}"
+                     title="Ambientes predefinidos"
+                     {% if nav_project_section == 'environments' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="2"/>
+                      <path d="M3 12h18M12 3v18"/>
+                    </svg>
+                    <span class="sidebar-label">Ambientes</span>
+                  </a>
+                {% endif %}
+
+                {% if perms.rdo.view_projectworkorderinfo %}
+                  <a class="sidebar-link{% if nav_project_section == 'work_order' %} is-active{% endif %}"
+                     href="{% url 'rdo:work_order' nav_project.pk %}"
+                     title="Livro de Ordem"
+                     {% if nav_project_section == 'work_order' %} aria-current="page"{% endif %}>
+                    <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/>
+                    </svg>
+                    <span class="sidebar-label">Livro de Ordem</span>
+                  </a>
+                {% endif %}
+              </div>
+            {% endif %}
+          </nav>
+        {% endblock %}
+
+        <div class="sidebar-footer">
+          <span class="sidebar-footer-text">SPATE Engenharia &middot; Obrasys</span>
+        </div>
+      </aside>
     {% endblock %}
-    {% if messages %}
-      <ul class="messages" aria-label="Notifica&ccedil;&otilde;es">
-        {% for message in messages %}
-          <li class="{{ message.tags }}">{{ message }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-    {% block content %}{% endblock %}
-  </main>
+
+    <div class="app-workspace">
+      {% block app_topbar %}
+        <header class="app-topbar">
+          <div class="topbar-left">
+            <button type="button"
+                    class="sidebar-toggle"
+                    data-sidebar-toggle
+                    aria-label="Alternar menu lateral"
+                    aria-expanded="true"
+                    title="Recolher ou expandir menu">
+              <svg class="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"/>
+                <path d="M9 4v16"/>
+              </svg>
+            </button>
+
+            {% block breadcrumbs %}
+              {% if nav_breadcrumbs %}
+                <nav class="topbar-breadcrumbs" aria-label="Caminho de navega&ccedil;&atilde;o">
+                  {% for crumb in nav_breadcrumbs %}
+                    {% if not forloop.first %}<span class="crumb-sep" aria-hidden="true">/</span>{% endif %}
+                    {% if crumb.url %}
+                      <a href="{{ crumb.url }}">{{ crumb.label }}</a>
+                    {% else %}
+                      <span class="crumb-current" aria-current="page">{{ crumb.label }}</span>
+                    {% endif %}
+                  {% endfor %}
+                </nav>
+              {% endif %}
+            {% endblock %}
+          </div>
+
+          {% block header_account %}
+            {% if request.user.is_authenticated %}
+              <div class="account-controls">
+                <span class="account">
+                  <span class="account-avatar" aria-hidden="true">{{ request.user.get_username|slice:":2" }}</span>
+                  <strong>{{ request.user.get_username }}</strong>
+                  {% if request.user.is_superuser %}
+                    <span class="account-role">Admin</span>
+                  {% elif request.user.pk %}
+                    {% with role=request.user.groups.first %}
+                      {% if role %}
+                        <span class="account-role">{{ role.name }}</span>
+                      {% endif %}
+                    {% endwith %}
+                  {% endif %}
+                </span>
+                <form method="post" action="{% url 'logout' %}" class="logout-form">
+                  {% csrf_token %}
+                  <button type="submit" class="button logout-button">Sair</button>
+                </form>
+              </div>
+            {% else %}
+              <a class="button primary" href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Entrar</a>
+            {% endif %}
+          {% endblock %}
+        </header>
+      {% endblock %}
+
+      <main id="conteudo" class="shell page">
+        {% block back_nav %}
+          {% if request.resolver_match.url_name != 'home' and request.resolver_match.url_name != 'login' %}
+            <div class="page-back-bar">
+              <a class="button page-back-button" href="{% block back_url %}{% url 'billing:home' %}{% endblock %}" data-obrasys-back>&larr; Voltar</a>
+            </div>
+          {% endif %}
+        {% endblock %}
+
+        {% if messages %}
+          <ul class="messages" aria-label="Notifica&ccedil;&otilde;es">
+            {% for message in messages %}
+              <li class="{{ message.tags }}">{{ message }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <script src="{% static 'js/obrasys_shell.js' %}"></script>
   <script src="{% static 'js/obrasys_form_feedback.js' %}"></script>
   <script src="{% static 'js/obrasys_async_search.js' %}" defer></script>
 </body>

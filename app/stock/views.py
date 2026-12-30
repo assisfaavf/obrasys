@@ -1,15 +1,17 @@
 from django.contrib.auth import get_user_model
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 
 from core.permissions import ensure_project_access, rbac_required
 from stock.models import Material, StockLocation, StockMovementType
 from stock.price_history import get_material_price_history, get_price_history_overview
 from stock.stock_reports import (
     get_stock_by_location_report,
-    get_stock_by_material_report,
+    get_stock_by_project_report,
     get_stock_matrix_report,
     get_stock_movements_report,
     get_stock_summary_report,
+    truthy,
 )
 
 
@@ -19,6 +21,29 @@ def stock_reports_home_view(request):
         "summary": get_stock_summary_report(_filters(request)),
     }
     return render(request, "stock/reports/home.html", context)
+
+
+@rbac_required("stock.view_stockbalance")
+def stock_by_project_report_view(request):
+    project_id = (request.GET.get("project") or "").strip()
+    material_name = (request.GET.get("material_name") or "").strip()
+    show_zero = truthy(request.GET.get("show_zero"))
+    report = get_stock_by_project_report(
+        request.user,
+        project_id=project_id,
+        material_name=material_name,
+        show_zero=show_zero,
+    )
+    return render(
+        request,
+        "stock/reports/by_project.html",
+        {
+            "report": report,
+            "material_name": material_name,
+            "show_zero": show_zero,
+            "has_filters": bool(project_id or material_name or show_zero),
+        },
+    )
 
 
 @rbac_required("stock.view_stockbalance")
@@ -34,13 +59,12 @@ def stock_by_location_report_view(request):
 
 @rbac_required("stock.view_stockbalance")
 def stock_by_material_report_view(request):
-    filters = _filters(request)
-    context = {
-        "filters": filters,
-        "report": get_stock_by_material_report(filters),
-        **_filter_options(),
-    }
-    return render(request, "stock/reports/by_material.html", context)
+    params = request.GET.copy()
+    if "sort" not in params:
+        params["sort"] = "material"
+    query = params.urlencode()
+    target = reverse("stock:report_by_location")
+    return redirect(f"{target}?{query}" if query else target)
 
 
 @rbac_required("stock.view_stockbalance")
@@ -129,6 +153,7 @@ def _filters(request) -> dict:
         "date_to": request.GET.get("date_to", ""),
         "user": request.GET.get("user", ""),
         "show_zero": request.GET.get("show_zero", ""),
+        "sort": request.GET.get("sort", ""),
     }
 
 

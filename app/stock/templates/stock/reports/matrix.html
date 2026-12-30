@@ -6,9 +6,10 @@
 {% block content %}
   <h1>Matriz de saldo por local</h1>
   <div class="actions">
-    <a href="{% url 'stock:reports_home' %}">Resumo</a>
-    <a href="{% url 'stock:report_by_location' %}">Saldo por local</a>
-    <a href="{% url 'stock:report_by_material' %}">Saldo por material</a>
+    <a href="{% url 'stock:reports_home' %}">Resumo geral</a>
+    <a href="{% url 'stock:report_by_project' %}">Estoque por obra</a>
+    <a href="{% url 'stock:report_by_location' %}">Saldos de estoque</a>
+    <a href="{% url 'stock:report_movements' %}">Extrato de movimenta&ccedil;&otilde;es</a>
   </div>
 
   {% include "stock/reports/_filters.html" with show_location=True show_material=True show_material_filters=True show_zero_toggle=True %}

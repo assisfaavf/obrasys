@@ -1,0 +1,100 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | Obrasys{% endblock %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    :root {
+      --primary: #1b4965;
+      --secondary: #13364b;
+      --header-bg: #1b4965;
+      --header-color: #ffffff;
+      --header-link-color: #ffffff;
+      --accent: #dbeafe;
+      --link-fg: #1b4965;
+      --link-hover-color: #13364b;
+      --button-bg: #1b4965;
+      --button-hover-bg: #13364b;
+      --default-button-bg: #1b4965;
+      --default-button-hover-bg: #13364b;
+    }
+
+    #branding {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      flex-wrap: wrap;
+    }
+
+    .admin-back-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.32rem 0.72rem;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff !important;
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-decoration: none !important;
+      line-height: 1.25;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .admin-back-button:hover,
+    .admin-back-button:focus-visible {
+      background: rgba(255, 255, 255, 0.24);
+      border-color: rgba(255, 255, 255, 0.65);
+    }
+
+    #site-name {
+      margin: 0;
+      font-size: 1.15rem;
+    }
+  </style>
+{% endblock %}
+
+{% block branding %}
+  <a class="admin-back-button"
+     href="{% if request.path == '/admin/' %}{% url 'billing:home' %}{% else %}{% url 'admin:index' %}{% endif %}"
+     data-admin-back
+     title="Voltar para a tela anterior">&larr; Voltar</a>
+  <div id="site-name">
+    <a href="{% url 'admin:index' %}">Obrasys &middot; Administra&ccedil;&atilde;o</a>
+  </div>
+  {% if user.is_anonymous %}
+    {% include "admin/color_theme_toggle.html" %}
+  {% endif %}
+  <script>
+    (function () {
+      var backLink = document.querySelector("[data-admin-back]");
+      if (!backLink) return;
+      backLink.addEventListener("click", function (event) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+          return;
+        }
+        var referrer = document.referrer || "";
+        if (referrer && window.history.length > 1) {
+          try {
+            var refUrl = new URL(referrer);
+            var isSameOrigin = refUrl.origin === window.location.origin;
+            var isDifferentPage = refUrl.href !== window.location.href;
+            var isAdminIndex = window.location.pathname === "/admin/";
+            var isRefAdmin = refUrl.pathname.indexOf("/admin/") === 0;
+            if (isSameOrigin && isDifferentPage && (!isAdminIndex || !isRefAdmin)) {
+              event.preventDefault();
+              window.history.back();
+            }
+          } catch (e) {
+            // Fallback to href navigation.
+          }
+        }
+      });
+    })();
+  </script>
+{% endblock %}
+
+{% block nav-global %}{% endblock %}

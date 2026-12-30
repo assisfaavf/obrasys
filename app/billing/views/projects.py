@@ -12,13 +12,7 @@ from utils.paths import get_template_path
 
 
 def home_view(request):
-    projects = ()
-    if request.user.is_active and request.user.is_staff:
-        projects = filter_projects_for_user(
-            Project.objects.select_related("client").order_by("name", "pk"),
-            request.user,
-        )[:5]
-    return render(request, "billing/home.html", {"projects": projects})
+    return render(request, "billing/home.html")
 
 
 @rbac_required("core.view_project")
