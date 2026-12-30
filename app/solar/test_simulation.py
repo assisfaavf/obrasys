@@ -3,12 +3,23 @@ from datetime import date
 from decimal import Decimal
 from io import BytesIO
 
+from pathlib import Path
+
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, SimpleTestCase
 from django.urls import resolve, reverse
 from docx import Document
 
-from .simulation import HORIZON_MONTHS, SOBRAL_IRRADIATION, Unit, bill, estimated_lighting, projected_generation, simulate
+from .simulation import (
+    HORIZON_MONTHS,
+    SOBRAL_IRRADIATION,
+    Unit,
+    bill,
+    estimated_lighting,
+    projected_generation,
+    simulate,
+    transition_factor,
+)
 
 
 D = Decimal
@@ -78,6 +89,43 @@ class SimulationTests(SimpleTestCase):
         self.assertIsNone(result["payback"])
         self.assertEqual(len(result["cash_flow"]), 1 + HORIZON_MONTHS)
         self.assertEqual(result["cash_flow"][-1]["remaining"], D(20000))
+
+    def test_transition_factor_handles_years_before_2026_and_after_2028(self):
+        self.assertEqual(transition_factor(2022), D("0"))
+        self.assertEqual(transition_factor(2023), D("0.15"))
+        self.assertEqual(transition_factor(2024), D("0.30"))
+        self.assertEqual(transition_factor(2025), D("0.45"))
+        self.assertEqual(transition_factor(2026), D("0.60"))
+        self.assertEqual(transition_factor(2027), D("0.75"))
+        self.assertEqual(transition_factor(2028), D("0.90"))
+        self.assertEqual(transition_factor(2030), D("0.90"))
+
+        # Em 2025 (45% do Fio B) o custo de compensacao deve ser menor que em 2028 (90%)
+        unit = Unit("Casa", D(200))
+        res_2025 = bill(unit, date(2025, 6, 1), D(150), D(150), deque(), 0)
+        res_2028 = bill(unit, date(2028, 6, 1), D(150), D(150), deque(), 0)
+        self.assertLess(res_2025["compensation_cost"], res_2028["compensation_cost"])
+
+    def test_generator_at_or_below_minimum_kwh_routes_injected_credits_to_recipients(self):
+        # Consumo da geradora 50 kWh -> direto 15 kWh, importado 35 kWh (<= 50 kWh minimo):
+        # geradora nao consegue compensar na propria fatura, entao 100% da injecao vai para beneficiarias.
+        generator = Unit("Geradora", D(50))
+        recipient = Unit("Beneficiária A", D(400), D(100))
+        result = simulate(
+            power=D(4), investment=D(15000), generator=generator, recipients=(recipient,),
+            start=date(2027, 1, 1),
+        )
+        month = result["months"][0]
+        self.assertEqual(month["units"][0]["allocated"], D("0"))
+        self.assertEqual(month["units"][0]["credits"], D("0"))
+        self.assertEqual(month["units"][1]["allocated"], month["injected"])
+        self.assertGreater(month["units"][1]["compensated"], D("0"))
+
+    def test_proposal_js_computes_financing_divisor_dynamically(self):
+        js_path = Path(__file__).resolve().parent / "static" / "solar" / "proposal.js"
+        source = js_path.read_text(encoding="utf-8")
+        self.assertNotIn("1000000000n", source)
+        self.assertIn("10n ** BigInt(fracPart.length + 2)", source)
 
 
 class SimulationFormTests(SimpleTestCase):

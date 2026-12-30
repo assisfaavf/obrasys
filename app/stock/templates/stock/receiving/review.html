@@ -53,10 +53,16 @@
       </table>
     </div>
   {% else %}
+    {% if receipt.draft_saved_at %}
+      <p class="muted" data-draft-banner>
+        <strong>Rascunho salvo</strong> em {{ receipt.draft_saved_at|date:"d/m/Y H:i" }} &mdash; nenhuma movimenta&ccedil;&atilde;o de estoque foi gerada ainda.
+      </p>
+    {% endif %}
     <p>A quantidade identificada no XML aparece como refer&ecirc;ncia no campo &ldquo;Quantidade conferida&rdquo;. Deixe em branco se estiver igual ou preencha apenas em caso de diverg&ecirc;ncia.</p>
     {{ conversions|json_script:"receipt-conversions" }}
     {{ historical_conversions|json_script:"receipt-historical-conversions" }}
     {{ material_units|json_script:"receipt-material-units" }}
+    {{ price_history|json_script:"receipt-price-history" }}
     <form method="post" data-receipt-catalog="{{ catalog_url }}" data-destination-id="id_destination">
       {% csrf_token %}
       {{ destination_form.as_p }}
@@ -66,11 +72,26 @@
           data-receipt-item="{{ form.item.pk }}"
           data-source-unit="{{ form.source_unit }}"
           data-source-unit-id="{{ form.source_unit_id }}"
-          data-original-quantity="{{ form.item.original_quantity.normalize }}">
+          data-original-quantity="{{ form.item.original_quantity.normalize }}"
+          {% if form.item.original_unit_price is not None %}data-original-unit-price="{{ form.item.original_unit_price }}"{% endif %}>
           <legend>Item {{ form.item.number }}: {{ form.item.description }}</legend>
           <p>{{ form.item.original_quantity|quantity_for_unit:form.item.original_unit }} {{ form.item.original_unit }}
             {% if form.item.supplier_code %} · C&oacute;digo do fornecedor: {{ form.item.supplier_code }}{% endif %}
+            {% if form.price_comparison %} · Pre&ccedil;o unit. NF-e: <strong>{{ form.price_comparison.raw_unit_formatted }}</strong> / {{ form.item.original_unit }}{% endif %}
           </p>
+          {% if form.item.original_unit_price is not None %}
+            <p data-price-comparison aria-live="polite"
+              {% if not form.price_comparison or not form.price_comparison.has_history %}class="muted"{% elif form.price_comparison.direction == "up" %}class="errors"{% endif %}>
+              {% if form.price_comparison and form.price_comparison.has_history %}
+                &Uacute;ltimo pre&ccedil;o pago: <strong>{{ form.price_comparison.last_formatted }}</strong> / {{ form.price_comparison.last_unit_code }}
+                {% if form.price_comparison.last_invoice_number %}(NF-e {{ form.price_comparison.last_invoice_number }}{% if form.price_comparison.last_received_on %} em {{ form.price_comparison.last_received_on }}{% endif %}){% elif form.price_comparison.last_received_on %}({{ form.price_comparison.last_received_on }}){% endif %}
+                · Pre&ccedil;o atual (estoque): <strong>{{ form.price_comparison.current_formatted }}</strong>
+                · Varia&ccedil;&atilde;o: <strong>{{ form.price_comparison.delta_formatted }}</strong>
+              {% elif form.material.value %}
+                Sem hist&oacute;rico anterior de pre&ccedil;o para este material.
+              {% endif %}
+            </p>
+          {% endif %}
           {% if form.item_destination %}
             <div data-receipt-item-destination>{{ form.item_destination.as_field_group }}</div>
           {% endif %}
@@ -95,9 +116,12 @@
           </div>
         </fieldset>
       {% endfor %}
-      <button type="submit" class="button primary">Confirmar e atualizar estoque</button>
+      <div class="actions">
+        <button type="submit" name="action" value="save_draft" class="button" formnovalidate>Salvar rascunho</button>
+        <button type="submit" name="action" value="confirm" class="button primary">Confirmar e atualizar estoque</button>
+      </div>
     </form>
-    <script src="{% static 'stock/receiving_material_search.js' %}?v=2" defer></script>
+    <script src="{% static 'stock/receiving_material_search.js' %}?v=3" defer></script>
     {% if destination_form.split_destinations %}
       <script src="{% static 'stock/receipt_item_destinations.js' %}" defer></script>
     {% endif %}

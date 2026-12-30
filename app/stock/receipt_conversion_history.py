@@ -117,6 +117,7 @@ def historical_choices(receipt, items, materials):
             choices.setdefault(str(item.pk), {})[str(material_id)] = {
                 "token": _token(samples[0], factor) if factor is not None else "",
                 "description": description,
+                "factor": f"{factor.normalize():f}" if factor is not None else "",
             }
     return choices
 

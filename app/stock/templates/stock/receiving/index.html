@@ -65,7 +65,7 @@
               <td>{{ receipt.source }}</td>
             <td>{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
               <td>{{ receipt.item_count }}</td>
-              <td>{% if receipt.confirmed_at %}Confirmado{% else %}A conferir{% endif %}</td>
+              <td>{% if receipt.confirmed_at %}Confirmado{% elif receipt.draft_saved_at %}Rascunho salvo{% else %}A conferir{% endif %}</td>
             </tr>
           {% empty %}
             <tr><td colspan="5">Nenhum recebimento registrado.</td></tr>
