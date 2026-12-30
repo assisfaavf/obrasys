@@ -1,534 +1,753 @@
 {% extends "billing/base.html" %}
 {% load billing_format static stock_format %}
 
-{% block title %}Medicao {{ period.number }}{% endblock %}
+{% block title %}Medi&ccedil;&atilde;o {{ period.number }} · {{ period.project.name }} | Obrasys{% endblock %}
 {% block back_url %}{% url 'billing:project_detail' period.project_id %}{% endblock %}
 
-{% block content %}
+{% block extra_head %}
   <link rel="stylesheet" href="{% static 'billing/measurement_detail.css' %}">
-  <h1>{{ period.project.name }} - Medicao {{ period.number }}</h1>
-  <p class="muted">
-    Workflow: {{ period.workflow_status }} |
-    Financial: <strong{% if period.financial_status == "OVERDUE" %} class="errors"{% endif %}>{{ period.financial_status }}</strong> |
-    Ref: {{ period.ref_month|date:"m/Y" }} |
-    Vencimento: {% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}-{% endif %}
-  </p>
+{% endblock %}
 
-  <div class="actions">
-    <a href="{% url 'billing:project_detail' period.project.id %}">Voltar para obra</a>
-    {% if perms.stock.view_stockbalance %}
-      <a href="{% url 'stock:project_stock' period.project_id %}">Estoque da obra</a>
-    {% endif %}
-    {% if perms.exports.add_measurementexport %}
+{% block content %}
+  <div class="page-header">
+    <div class="page-header-text">
+      <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+        <h1 style="margin: 0;">Medi&ccedil;&atilde;o {{ period.number }}</h1>
+        <span class="status-pill {{ period.workflow_status|workflow_pill }}">{{ period.workflow_status|workflow_label }}</span>
+        <span class="status-pill {{ period.financial_status|financial_pill }}">{{ period.financial_status|financial_label }}</span>
+      </div>
+      <p class="page-subtitle" style="margin-top: 0.3rem;">
+        <strong>{{ period.project.name }}</strong> &middot;
+        Ref.: <strong>{{ period.ref_month|date:"m/Y" }}</strong> &middot;
+        Per&iacute;odo: {{ period.start_date|date:"d/m/Y" }} a {{ period.end_date|date:"d/m/Y" }} &middot;
+        Vencimento: <strong>{% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}N&atilde;o definido{% endif %}</strong>
+      </p>
+    </div>
+
+    <div class="actions" style="margin: 0;">
+      {% if is_draft and perms.billing.change_measurementperiod %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="recalc">
+          <button type="submit" class="button">Recalcular</button>
+        </form>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="finalize">
+          <button type="submit" class="button primary">Finalizar medi&ccedil;&atilde;o</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if stock_pending_count and perms.stock.view_stockbalance %}
+    <div class="excess-alert-box" role="status" style="border-color: var(--warn-border); border-left-color: var(--warn); background: var(--warn-soft); color: var(--warn);">
+      <strong>Pend&ecirc;ncia de integra&ccedil;&atilde;o com o estoque:</strong>
+      {{ stock_pending_count }} item(ns) aguardando concilia&ccedil;&atilde;o.
+      <a href="{% url 'stock:project_stock' period.project_id %}">Ver pend&ecirc;ncias no estoque da obra &rarr;</a>
+    </div>
+  {% endif %}
+
+  <section class="card" style="margin-top: 0.5rem;">
+    <div class="kpi-grid" style="margin-bottom: 0;">
+      <article class="kpi-card">
+        <span class="kpi-label">Material</span>
+        <strong class="kpi-value">
+          {% if period.workflow_status != "DRAFT" %}{{ period.total_material_snapshot|br_money }}{% else %}{{ total_material|br_money }}{% endif %}
+        </strong>
+        <p class="kpi-meta">{% if period.workflow_status != "DRAFT" %}Snapshot congelado{% else %}Recalculado em rascunho{% endif %}</p>
+      </article>
+
+      <article class="kpi-card">
+        <span class="kpi-label">M&atilde;o de obra</span>
+        <strong class="kpi-value">
+          {% if period.workflow_status != "DRAFT" %}{{ period.total_labor_snapshot|br_money }}{% else %}{{ total_labor|br_money }}{% endif %}
+        </strong>
+        <p class="kpi-meta">{% if period.workflow_status != "DRAFT" %}Snapshot congelado{% else %}Recalculado em rascunho{% endif %}</p>
+      </article>
+
+      <article class="kpi-card">
+        <span class="kpi-label">Total do per&iacute;odo</span>
+        <strong class="kpi-value">
+          {% if period.workflow_status != "DRAFT" %}{{ period.total_total_snapshot|br_money }}{% else %}{{ total_total|br_money }}{% endif %}
+        </strong>
+        <p class="kpi-meta">Sem reajuste INCC</p>
+      </article>
+
+      <article class="kpi-card kpi-card-ok">
+        <span class="kpi-label">Total corrigido (INCC)</span>
+        <strong class="kpi-value">
+          {% if period.workflow_status != "DRAFT" %}{{ period.total_indexed_snapshot|br_money }}{% else %}{{ indexed_preview|br_money }}{% endif %}
+        </strong>
+        {% if incc_error %}
+          <p class="kpi-meta errors">INCC: {{ incc_error }}</p>
+        {% else %}
+          <p class="kpi-meta">
+            &Iacute;ndice {{ incc_data.code|default:"-" }} &middot;
+            Fator {{ incc_data.factor|br_decimal:6 }}
+          </p>
+        {% endif %}
+      </article>
+    </div>
+
+    <ol class="workflow-stepper" aria-label="Etapas do workflow da medi&ccedil;&atilde;o">
+      <li class="workflow-step {% if period.workflow_status == 'DRAFT' %}is-current{% elif period.workflow_status != 'CANCELLED' %}is-done{% endif %}">
+        <span class="workflow-step-dot">1</span>
+        <div class="workflow-step-body">
+          <span class="workflow-step-label">Rascunho</span>
+          <span class="workflow-step-time">Edi&ccedil;&atilde;o aberta</span>
+        </div>
+      </li>
+      <li class="workflow-step {% if period.workflow_status == 'FINALIZED' %}is-current{% elif period.finalized_at %}is-done{% endif %}">
+        <span class="workflow-step-dot">2</span>
+        <div class="workflow-step-body">
+          <span class="workflow-step-label">Finalizada</span>
+          <span class="workflow-step-time">{% if period.finalized_at %}{{ period.finalized_at|date:"d/m/Y H:i" }}{% else %}-{% endif %}</span>
+        </div>
+      </li>
+      <li class="workflow-step {% if period.workflow_status == 'SENT' %}is-current{% elif period.sent_at %}is-done{% endif %}">
+        <span class="workflow-step-dot">3</span>
+        <div class="workflow-step-body">
+          <span class="workflow-step-label">Enviada</span>
+          <span class="workflow-step-time">{% if period.sent_at %}{{ period.sent_at|date:"d/m/Y H:i" }}{% else %}-{% endif %}</span>
+        </div>
+      </li>
+      <li class="workflow-step {% if period.workflow_status == 'IN_REVIEW' %}is-current{% elif period.in_review_at %}is-done{% endif %}">
+        <span class="workflow-step-dot">4</span>
+        <div class="workflow-step-body">
+          <span class="workflow-step-label">Em avalia&ccedil;&atilde;o</span>
+          <span class="workflow-step-time">{% if period.in_review_at %}{{ period.in_review_at|date:"d/m/Y H:i" }}{% else %}-{% endif %}</span>
+        </div>
+      </li>
+      <li class="workflow-step {% if period.workflow_status == 'AUTHORIZED' %}is-done{% endif %}">
+        <span class="workflow-step-dot">5</span>
+        <div class="workflow-step-body">
+          <span class="workflow-step-label">Autorizada</span>
+          <span class="workflow-step-time">{% if period.authorized_at %}{{ period.authorized_at|date:"d/m/Y H:i" }}{% else %}-{% endif %}</span>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  {% if perms.exports.add_measurementexport %}
+    <div class="export-toolbar" aria-label="Exporta&ccedil;&otilde;es da medi&ccedil;&atilde;o">
+      <span class="export-toolbar-label">Exportar Boletim</span>
+
       {% if boletim_template_available %}
-        <form method="post" action="{% url 'billing:measurement_export_xlsx' period.id %}" style="display: inline-flex; gap: 6px; align-items: center;">
+        <form method="post" action="{% url 'billing:measurement_export_xlsx' period.id %}" class="export-group">
           {% csrf_token %}
           <select name="detail_mode" aria-label="Formato do Boletim Excel">
             <option value="by_location" selected>Por local exato</option>
             <option value="consolidated">Sem local (consolidado)</option>
           </select>
-          <button type="submit">Gerar Boletim Excel</button>
+          <button type="submit" class="button sm">Gerar Boletim Excel</button>
         </form>
       {% else %}
         <span class="errors">{{ boletim_template_error }}</span>
       {% endif %}
+
       {% if can_export_pdf %}
         {% if pdf_template_available %}
-          <form method="post" action="{% url 'billing:measurement_export_pdf' period.id %}" style="display: inline-flex; gap: 6px; align-items: center;">
+          <form method="post" action="{% url 'billing:measurement_export_pdf' period.id %}" class="export-group">
             {% csrf_token %}
             <select name="layout" aria-label="Orientacao do Boletim PDF">
               <option value="landscape" selected>Paisagem</option>
               <option value="portrait">Retrato</option>
             </select>
-            <button type="submit">Gerar Boletim PDF</button>
+            <button type="submit" class="button sm primary">Gerar Boletim PDF</button>
           </form>
         {% else %}
           <span class="errors">{{ pdf_template_error }}</span>
         {% endif %}
       {% endif %}
+
       {% if sienge_template_available %}
-        <form method="post" action="{% url 'billing:measurement_export_sienge_snapshot' period.id %}">
+        <form method="post" action="{% url 'billing:measurement_export_sienge_snapshot' period.id %}" class="export-group">
           {% csrf_token %}
-          <button type="submit">Gerar Snapshot Sienge</button>
+          <button type="submit" class="button sm">Gerar Snapshot Sienge</button>
         </form>
       {% else %}
         <span class="errors">{{ sienge_template_error }}</span>
       {% endif %}
-    {% endif %}
-  </div>
-  {% if stock_pending_count and perms.stock.view_stockbalance %}
-    <p>{{ stock_pending_count }} item(ns) com pendência de integração. <a href="{% url 'stock:project_stock' period.project_id %}">Ver pendências no estoque da obra</a>.</p>
+    </div>
   {% endif %}
 
-  <div class="card">
-    <h2>Workflow administrativo</h2>
-    <p><strong>Status operacional atual:</strong> {{ period.workflow_status }}</p>
-    <p class="muted">
-      Finalizada: {% if period.finalized_at %}{{ period.finalized_at|date:"d/m/Y H:i" }}{% else %}-{% endif %} |
-      Enviada: {% if period.sent_at %}{{ period.sent_at|date:"d/m/Y H:i" }}{% else %}-{% endif %} |
-      Em avaliacao: {% if period.in_review_at %}{{ period.in_review_at|date:"d/m/Y H:i" }}{% else %}-{% endif %} |
-      Autorizada: {% if period.authorized_at %}{{ period.authorized_at|date:"d/m/Y H:i" }}{% else %}-{% endif %} |
-      Rejeitada: {% if period.rejected_at %}{{ period.rejected_at|date:"d/m/Y H:i" }}{% else %}-{% endif %} |
-      Cancelada: {% if period.cancelled_at %}{{ period.cancelled_at|date:"d/m/Y H:i" }}{% else %}-{% endif %}
-    </p>
-
-    {% if period.sent_note %}
-      <p><strong>Obs. envio:</strong> {{ period.sent_note }}</p>
-    {% endif %}
-    {% if period.review_note %}
-      <p><strong>Obs. avaliacao:</strong> {{ period.review_note }}</p>
-    {% endif %}
-    {% if period.authorization_note %}
-      <p><strong>Obs. autorizacao:</strong> {{ period.authorization_note }}</p>
-    {% endif %}
-    {% if period.rejection_reason %}
-      <p class="errors"><strong>Motivo da rejeicao:</strong> {{ period.rejection_reason }}</p>
-    {% endif %}
-    {% if period.cancellation_reason %}
-      <p class="errors"><strong>Motivo do cancelamento:</strong> {{ period.cancellation_reason }}</p>
-    {% endif %}
-
-    {% if perms.billing.change_measurementperiod %}
-    <div class="actions">
-      {% if period.workflow_status == "FINALIZED" %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_send">
-          <textarea name="sent_note" rows="2" placeholder="Observacao opcional de envio"></textarea>
-          <button type="submit">Marcar como enviada</button>
-        </form>
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_cancel">
-          <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
-          <button type="submit">Cancelar</button>
-        </form>
-        {% if can_reopen_finalized %}
-          <form method="post">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="workflow_reopen_finalized">
-            <textarea name="workflow_note" rows="2" placeholder="Observacao opcional de reabertura"></textarea>
-            <p>
-              <label>
-                <input type="checkbox" name="confirm_reopen" required>
-                Confirmo a reabertura da medicao finalizada
-              </label>
-            </p>
-            <button type="submit">Reabrir como rascunho</button>
-          </form>
-        {% endif %}
-      {% elif period.workflow_status == "SENT" %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_review">
-          <textarea name="review_note" rows="2" placeholder="Observacao opcional de avaliacao"></textarea>
-          <button type="submit">Marcar como em avaliacao</button>
-        </form>
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_return_finalized">
-          <textarea name="workflow_note" rows="2" placeholder="Observacao opcional para correcao"></textarea>
-          <button type="submit">Voltar para finalizada</button>
-        </form>
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_cancel">
-          <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
-          <button type="submit">Cancelar</button>
-        </form>
-      {% elif period.workflow_status == "IN_REVIEW" %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_authorize">
-          <textarea name="authorization_note" rows="2" placeholder="Observacao opcional de autorizacao"></textarea>
-          <button type="submit">Autorizar</button>
-        </form>
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_reject">
-          <textarea name="rejection_reason" rows="2" required placeholder="Motivo da rejeicao"></textarea>
-          <button type="submit">Rejeitar</button>
-        </form>
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_cancel">
-          <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
-          <button type="submit">Cancelar</button>
-        </form>
-      {% elif period.workflow_status == "DRAFT" %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_cancel">
-          <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
-          <button type="submit">Cancelar</button>
-        </form>
-      {% elif period.workflow_status == "REJECTED" %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="workflow_reopen_rejected">
-          <textarea name="workflow_note" rows="2" placeholder="Observacao opcional de reabertura"></textarea>
-          <button type="submit">Reabrir como rascunho</button>
-        </form>
-      {% endif %}
+  <div class="ui-tabs-container" data-ui-tabs data-tab-storage-key="obrasys.measurementTab.{{ period.id }}">
+    <div class="ui-tabs" role="tablist" aria-label="Se&ccedil;&otilde;es da medi&ccedil;&atilde;o">
+      <button type="button" class="ui-tab is-active" role="tab" aria-selected="true" aria-controls="tab-contratados">
+        Itens contratados
+      </button>
+      <button type="button" class="ui-tab" role="tab" aria-selected="false" aria-controls="tab-extras">
+        Linhas extras
+        <span class="ui-tab-count">{{ extra_lines|length }}</span>
+      </button>
+      <button type="button" class="ui-tab" role="tab" aria-selected="false" aria-controls="pagamentos">
+        Pagamentos / Baixas
+        <span class="ui-tab-count">{{ settlements|length }}</span>
+      </button>
+      <button type="button" class="ui-tab" role="tab" aria-selected="false" aria-controls="tab-workflow">
+        Workflow e hist&oacute;rico
+        <span class="ui-tab-count">{{ workflow_history|length }}</span>
+      </button>
+      <button type="button" class="ui-tab" role="tab" aria-selected="false" aria-controls="tab-dados">
+        Dados e INCC
+      </button>
     </div>
-    {% endif %}
 
-    <h3>Historico do workflow</h3>
-    <table>
-      <thead>
-        <tr>
-          <th>De</th>
-          <th>Para</th>
-          <th>Data/hora</th>
-          <th>Usuario</th>
-          <th>Observacao</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for history in workflow_history %}
-          <tr>
-            <td>{{ history.from_status }}</td>
-            <td>{{ history.to_status }}</td>
-            <td>{{ history.changed_at|date:"d/m/Y H:i" }}</td>
-            <td>{{ history.changed_by|default:"-" }}</td>
-            <td>{{ history.note|default:"-" }}</td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="5">Sem movimentacoes de workflow.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Dados da medicao</h2>
-    {% if is_draft and perms.billing.change_measurementperiod %}
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="update_period">
-        {{ period_form.as_p }}
-        <button type="submit">Salvar dados</button>
-      </form>
-    {% else %}
-      <p>Inicio: {{ period.start_date|date:"d/m/Y" }} | Fim: {{ period.end_date|date:"d/m/Y" }} | Vencimento: {% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}Nao definido{% endif %}</p>
-      <p>Notas: {{ period.notes|default:"-" }}</p>
-      {% if can_edit_due_date and period.workflow_status != "CANCELLED" %}
-        <form method="post" class="actions" style="align-items: flex-end; margin-top: 8px;">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="update_due_date">
-          <div>
-            {{ due_date_form.due_date.label_tag }}
-            {{ due_date_form.due_date }}
-            {{ due_date_form.due_date.errors }}
+    {# TAB 1: ITENS CONTRATADOS & INSUMOS #}
+    <section id="tab-contratados" class="ui-tab-panel" role="tabpanel">
+      {% for title, supplies, rows in line_groups %}
+        <div class="card">
+          <div class="section-heading">
+            <h2>{{ title }}</h2>
+            <span class="status-pill status-pill-neutral">{{ rows|length }} item(ns)</span>
           </div>
-          <button type="submit">Atualizar vencimento</button>
-        </form>
-      {% endif %}
-    {% endif %}
-  </div>
+          <div class="table-scroll">
+            <table class="measurement-table">
+              <thead>
+                <tr>
+                  <th>EAP</th>
+                  <th>Descri&ccedil;&atilde;o</th>
+                  {% if supplies %}<th>Disciplina</th>{% endif %}
+                  <th>Local</th>
+                  <th class="num col-wrap">Qtd.<br>per&iacute;odo</th>
+                  <th class="num">Anterior</th>
+                  <th class="num">Acum.</th>
+                  <th class="num">Saldo</th>
+                  <th class="num">% acum.</th>
+                  <th class="num col-wrap">Valor<br>per&iacute;odo</th>
+                  <th>A&ccedil;&otilde;es</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in rows %}
+                  <tr>
+                    <td class="mono">{{ row.line.item.eap_code }}</td>
+                    <td>{{ row.line.item.description }}</td>
+                    {% if supplies %}<td>{{ row.line.item.discipline }}</td>{% endif %}
+                    <td>{% if supplies %}{{ row.line.location.name }}{% else %}{{ row.line.location.code|default:"-" }}{% endif %}</td>
+                    {% if supplies %}
+                      <td class="num">{{ row.effective_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }}</td>
+                      <td class="num">{{ row.previous|quantity_for_unit:row.line.item.unit.code }}</td>
+                      <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }} ({{ row.excess_value|br_money }})"{% else %} class="num"{% endif %}>{{ row.accumulated|quantity_for_unit:row.line.item.unit.code }}</td>
+                      <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }} ({{ row.excess_value|br_money }})"{% else %} class="num"{% endif %}>{{ row.balance|quantity_for_unit:row.line.item.unit.code }}</td>
+                    {% else %}
+                      <td class="num">{{ row.effective_qty|br_decimal:2 }}</td>
+                      <td class="num">{{ row.previous|br_decimal:2 }}</td>
+                      <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|br_decimal:2 }} ({{ row.excess_value|br_money }})"{% else %} class="num"{% endif %}>{{ row.accumulated|br_decimal:2 }}</td>
+                      <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|br_decimal:2 }} ({{ row.excess_value|br_money }})"{% else %} class="num"{% endif %}>{{ row.balance|br_decimal:2 }}</td>
+                    {% endif %}
+                    <td class="num">{{ row.percent|br_decimal:2 }}%</td>
+                    <td class="num"><strong>{{ row.period_value|br_money }}</strong></td>
+                    <td>
+                      {% if is_draft and perms.billing.change_measurementline or is_draft and perms.billing.delete_measurementline %}
+                        <div class="row-actions">
+                          {% if is_draft and perms.billing.change_measurementline %}
+                            <a class="icon-btn" href="{% url 'billing:line_edit' row.line.id %}" title="Editar linha" aria-label="Editar">
+                              <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M12 20h9"/>
+                                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
+                              </svg>
+                            </a>
+                          {% endif %}
+                          {% if is_draft and perms.billing.delete_measurementline %}
+                            <a class="icon-btn danger" href="{% url 'billing:line_delete' row.line.id %}" title="Excluir linha" aria-label="Excluir">
+                              <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 6h18"/>
+                                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                                <path d="M10 11v6M14 11v6"/>
+                              </svg>
+                            </a>
+                          {% endif %}
+                        </div>
+                      {% else %}
+                        <span class="muted">-</span>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% empty %}
+                  <tr><td colspan="{% if supplies %}11{% else %}10{% endif %}">{% if supplies %}Nenhum insumo medido.{% else %}Sem linhas contratadas.{% endif %}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
 
-  <div class="card">
-    <h2>Resumo atual (recalculado)</h2>
-    <p>Material: {{ total_material|br_money }}</p>
-    <p>Mao de obra: {{ total_labor|br_money }}</p>
-    <p>Total: {{ total_total|br_money }}</p>
-    <p>Total corrigido (preview INCC): {{ indexed_preview|br_money }}</p>
-    {% if incc_error %}
-      <p class="errors">INCC: {{ incc_error }}</p>
-    {% else %}
-      <p class="muted">
-        INCC code={{ incc_data.code|default:"-" }},
-        base={% if incc_data.base_month %}{{ incc_data.base_month|date:"m/Y" }}{% else %}-{% endif %},
-        ref={% if incc_data.ref_month %}{{ incc_data.ref_month|date:"m/Y" }}{% else %}-{% endif %},
-        factor={{ incc_data.factor|br_decimal:6 }},
-        apply_to={{ incc_data.apply_to }}
-      </p>
-    {% endif %}
+          {% if supplies and is_draft and perms.billing.change_measurementperiod %}
+            <details class="admin-accordion" style="margin-top: 1rem; border: 1px solid var(--line); border-radius: var(--radius-md);"{% if supply_form.errors %} open{% endif %}>
+              <summary>Lan&ccedil;ar insumo</summary>
+              <div class="admin-accordion-body">
+                <form method="post" class="django-form-grid">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="add_supply">
+                  {{ supply_form.as_p }}
+                  <button type="submit" class="button primary">Lan&ccedil;ar insumo</button>
+                </form>
+              </div>
+            </details>
+          {% endif %}
+        </div>
+      {% endfor %}
 
-    {% if period.workflow_status != "DRAFT" %}
-      <h3>Snapshot congelado</h3>
-      <p>Snapshot material: {{ period.total_material_snapshot|br_money }}</p>
-      <p>Snapshot mao de obra: {{ period.total_labor_snapshot|br_money }}</p>
-      <p>Snapshot total: {{ period.total_total_snapshot|br_money }}</p>
-      <p>Snapshot total corrigido: {{ period.total_indexed_snapshot|br_money }}</p>
-      <p>
-        Snapshot INCC:
-        code={{ period.index_code_snapshot|default:"-" }},
-        base={% if period.index_base_month_snapshot %}{{ period.index_base_month_snapshot|date:"m/Y" }}{% else %}-{% endif %},
-        ref={% if period.index_ref_month_snapshot %}{{ period.index_ref_month_snapshot|date:"m/Y" }}{% else %}-{% endif %},
-        factor={{ period.index_factor_snapshot|br_decimal:6 }}
-      </p>
-    {% endif %}
-  </div>
-
-  {% if is_draft and perms.billing.change_measurementperiod %}
-    <div class="actions">
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="recalc">
-        <button type="submit">Recalcular</button>
-      </form>
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="finalize">
-        <button type="submit">Finalizar</button>
-      </form>
-    </div>
-  {% endif %}
-
-  <div class="card">
-    {% for title, supplies, rows in line_groups %}
-    <h2>{{ title }}</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>EAP</th>
-          <th>Descricao</th>
-          {% if supplies %}<th>Disciplina</th>{% endif %}
-          <th>Local</th>
-          <th>Qtd contratada periodo</th>
-          <th>Anterior</th>
-          <th>Acumulado</th>
-          <th>Saldo</th>
-          <th>% acumulado</th>
-          <th>Valor periodo</th>
-          <th>Acoes</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in rows %}
-          <tr>
-            <td>{{ row.line.item.eap_code }}</td>
-            <td>{{ row.line.item.description }}</td>
-            {% if supplies %}<td>{{ row.line.item.discipline }}</td>{% endif %}
-            <td>{% if supplies %}{{ row.line.location.name }}{% else %}{{ row.line.location.code|default:"-" }}{% endif %}</td>
-            {% if supplies %}
-              <td>{{ row.effective_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }}</td>
-              <td>{{ row.previous|quantity_for_unit:row.line.item.unit.code }}</td>
-              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.accumulated|quantity_for_unit:row.line.item.unit.code }}</td>
-              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.balance|quantity_for_unit:row.line.item.unit.code }}</td>
-            {% else %}
-              <td>{{ row.effective_qty|br_decimal:2 }}</td>
-              <td>{{ row.previous|br_decimal:2 }}</td>
-              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|br_decimal:2 }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.accumulated|br_decimal:2 }}</td>
-              <td{% if row.excess_qty > 0 %} class="cell-excess" title="Excedente detectado: {{ row.excess_qty|br_decimal:2 }} ({{ row.excess_value|br_money }})"{% endif %}>{{ row.balance|br_decimal:2 }}</td>
+      {% if is_draft and perms.billing.change_measurementperiod %}
+        <div class="card">
+          <div class="section-heading">
+            <h2>Adicionar linha contratada</h2>
+            {% if perms.billing.add_measurementline %}
+              <div class="actions" style="margin: 0;">
+                <a class="button sm" href="{% url 'billing:measurement_bulk_materials_add' period.id %}">Adicionar v&aacute;rios materiais</a>
+                {% if has_active_predefined_environments %}
+                  <a class="button sm" href="{% url 'billing:measurement_environment_materials_add' period.id %}">Adicionar materiais por ambiente</a>
+                {% endif %}
+                {% if perms.rdo.view_dailyworklog %}
+                  <a class="button sm" href="{% url 'billing:measurement_rdo_import' period.id %}">Importar materiais do RDO</a>
+                {% endif %}
+              </div>
             {% endif %}
-            <td>{{ row.percent|br_decimal:2 }}%</td>
-            <td>{{ row.period_value|br_money }}</td>
-            <td>
-              {% if is_draft and perms.billing.change_measurementline %}
-                <a href="{% url 'billing:line_edit' row.line.id %}">Editar</a>
-              {% endif %}
-              {% if is_draft and perms.billing.delete_measurementline %}
-                <a href="{% url 'billing:line_delete' row.line.id %}">Excluir</a>
-              {% endif %}
-              {% if not is_draft or not perms.billing.change_measurementline and not perms.billing.delete_measurementline %}
-                -
-              {% endif %}
-            </td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="{% if supplies %}11{% else %}10{% endif %}">{% if supplies %}Nenhum insumo medido.{% else %}Sem linhas contratadas.{% endif %}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% if supplies and is_draft and perms.billing.change_measurementperiod %}
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="add_supply">
-        {{ supply_form.as_p }}
-        <button type="submit">Lançar insumo</button>
-      </form>
-    {% endif %}
-    {% endfor %}
+          </div>
 
-    {% if is_draft and perms.billing.change_measurementperiod %}
-      <h3>Adicionar linha contratada</h3>
-      <p class="actions">
-        <span>Adicionar material</span>
-        {% if perms.billing.add_measurementline %}
-          <a href="{% url 'billing:measurement_bulk_materials_add' period.id %}">Adicionar varios materiais</a>
-          {% if has_active_predefined_environments %}
-            <a href="{% url 'billing:measurement_environment_materials_add' period.id %}">Adicionar materiais por ambiente</a>
-          {% endif %}
-          {% if perms.rdo.view_dailyworklog %}
-            <a href="{% url 'billing:measurement_rdo_import' period.id %}">Importar materiais do RDO</a>
+          <form method="post" class="django-form-grid">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="add_contracted">
+            <p>
+              {{ contracted_form.item.label_tag }}
+              {{ contracted_form.item }}
+              {{ contracted_form.item.errors }}
+            </p>
+            <div class="form-grid">
+              <div class="form-field">
+                {{ contracted_form.location.label_tag }}
+                {{ contracted_form.location }}
+                {{ contracted_form.location.errors }}
+              </div>
+              <div class="form-field">
+                {{ contracted_form.qty_period.label_tag }}
+                {{ contracted_form.qty_period }}
+                {{ contracted_form.qty_period.errors }}
+              </div>
+              <div class="form-field">
+                {{ contracted_form.application_date.label_tag }}
+                {{ contracted_form.application_date }}
+                {{ contracted_form.application_date.errors }}
+              </div>
+            </div>
+            <p style="flex-direction: row; align-items: center; gap: 0.45rem; margin-top: 0.75rem;">
+              <label for="{{ contracted_form.use_today.id_for_label }}" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                {{ contracted_form.use_today }} {{ contracted_form.use_today.label }}
+              </label>
+              {{ contracted_form.use_today.errors }}
+            </p>
+            <div id="contracted-additional-materials-block" style="display:none; padding: 0.75rem 0.9rem; border: 1px solid var(--brand-border); background: var(--brand-soft); border-radius: var(--radius-md); margin-bottom: 0.85rem;">
+              <p style="margin-bottom: 0.35rem;">
+                <label for="{{ contracted_form.use_additional_materials.id_for_label }}" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                  {{ contracted_form.use_additional_materials }} {{ contracted_form.use_additional_materials.label }}
+                </label>
+                {{ contracted_form.use_additional_materials.errors }}
+              </p>
+              <div id="contracted-additional-materials-summary" class="muted" style="display:none;">
+                <strong>Este item possui materiais adicionais:</strong>
+                <ul id="contracted-additional-materials-list" style="margin: 0.35rem 0 0;"></ul>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="form-field">
+                {{ contracted_form.application_reference.label_tag }}
+                {{ contracted_form.application_reference }}
+                {{ contracted_form.application_reference.errors }}
+                <span class="muted">{{ contracted_form.application_reference.help_text }}</span>
+              </div>
+              <div class="form-field">
+                {{ contracted_form.note.label_tag }}
+                {{ contracted_form.note }}
+                {{ contracted_form.note.errors }}
+              </div>
+            </div>
+            <div id="contracted-excess-inline" class="excess-alert-box" style="display:none;">
+              <p class="errors" id="contracted-excess-msg" style="margin: 0 0 0.5rem; font-weight: 600;"></p>
+              <p style="margin: 0;">
+                {{ contracted_form.excess_justification.label_tag }}
+                {{ contracted_form.excess_justification }}
+                {{ contracted_form.excess_justification.errors }}
+              </p>
+            </div>
+            <div class="actions" style="margin-bottom: 0;">
+              <button type="submit" class="button primary">Adicionar linha</button>
+            </div>
+          </form>
+
+          {{ contracted_item_balances|json_script:"contracted-item-balances" }}
+          {{ contracted_item_additional_materials|json_script:"contracted-item-additional-materials" }}
+          <div
+            id="contracted-form-config"
+            hidden
+            data-item-id="{{ contracted_form.item.id_for_label }}"
+            data-qty-id="{{ contracted_form.qty_period.id_for_label }}"
+            data-application-date-id="{{ contracted_form.application_date.id_for_label }}"
+            data-use-today-id="{{ contracted_form.use_today.id_for_label }}"
+            data-use-additional-id="{{ contracted_form.use_additional_materials.id_for_label }}"
+            data-justification-id="{{ contracted_form.excess_justification.id_for_label }}"
+            data-today-iso="{{ today_iso }}"
+            data-is-bound="{{ contracted_form.is_bound|yesno:'true,false' }}"
+          ></div>
+          <script src="{% static 'billing/measurement_detail.js' %}" defer></script>
+        </div>
+      {% endif %}
+    </section>
+
+    {# TAB 2: LINHAS EXTRAS #}
+    <section id="tab-extras" class="ui-tab-panel" role="tabpanel" hidden>
+      <div class="card">
+        <h2>Linhas extras</h2>
+        <div class="table-scroll">
+          <table class="measurement-table">
+            <thead>
+              <tr>
+                <th>Descri&ccedil;&atilde;o</th>
+                <th>Unidade</th>
+                <th>Local</th>
+                <th class="num">Qtd.</th>
+                <th class="num">PU mat.</th>
+                <th class="num col-wrap">PU m&atilde;o<br>de obra</th>
+                <th>Justificativa</th>
+                <th>A&ccedil;&otilde;es</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for line in extra_lines %}
+                <tr>
+                  <td><strong>{{ line.extra_description }}</strong></td>
+                  <td>{{ line.extra_unit.code|default:"-" }}</td>
+                  <td>{{ line.location.code|default:"-" }}</td>
+                  <td class="num">{{ line.qty_period|br_decimal:2 }}</td>
+                  <td class="num">{{ line.extra_pu_material|br_money }}</td>
+                  <td class="num">{{ line.extra_pu_labor|br_money }}</td>
+                  <td>{{ line.justification|default:"-" }}</td>
+                  <td>
+                    {% if is_draft and perms.billing.change_measurementline or is_draft and perms.billing.delete_measurementline %}
+                      <div class="row-actions">
+                        {% if is_draft and perms.billing.change_measurementline %}
+                          <a class="icon-btn" href="{% url 'billing:line_edit' line.id %}" title="Editar linha extra" aria-label="Editar">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                              <path d="M12 20h9"/>
+                              <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
+                            </svg>
+                          </a>
+                        {% endif %}
+                        {% if is_draft and perms.billing.delete_measurementline %}
+                          <a class="icon-btn danger" href="{% url 'billing:line_delete' line.id %}" title="Excluir linha extra" aria-label="Excluir">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                              <path d="M3 6h18"/>
+                              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                              <path d="M10 11v6M14 11v6"/>
+                            </svg>
+                          </a>
+                        {% endif %}
+                      </div>
+                    {% else %}
+                      <span class="muted">-</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="8">Sem linhas extras cadastradas.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        {% if is_draft and perms.billing.change_measurementperiod %}
+          <div style="margin-top: 1.25rem; padding-top: 1.15rem; border-top: 1px solid var(--line);">
+            <h3 style="margin-top: 0;">Adicionar linha extra</h3>
+            <form method="post" class="django-form-grid">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="add_extra">
+              {{ extra_form.as_p }}
+              <button type="submit" class="button primary">Adicionar extra</button>
+            </form>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    {# TAB 3: PAGAMENTOS / ABATIMENTOS #}
+    <section id="pagamentos" class="ui-tab-panel" role="tabpanel" hidden>
+      <div class="card">
+        <h2>Pagamentos / abatimentos</h2>
+        <div class="table-scroll">
+          <table class="measurement-table">
+            <thead>
+              <tr>
+                <th>Data</th>
+                <th class="num">Valor</th>
+                <th>M&eacute;todo</th>
+                <th>Status</th>
+                <th>Refer&ecirc;ncia</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for settlement in settlements %}
+                <tr>
+                  <td>{{ settlement.event_date|date:"d/m/Y" }}</td>
+                  <td class="num"><strong>{{ settlement.amount|br_money }}</strong></td>
+                  <td>{{ settlement.get_method_display|default:settlement.method }}</td>
+                  <td><span class="status-pill status-pill-ok">{{ settlement.get_status_display|default:settlement.status }}</span></td>
+                  <td>{{ settlement.reference|default:"-" }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="5">Sem pagamentos registrados.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        {% if perms.billing.add_measurementsettlement %}
+          <div style="margin-top: 1.25rem; padding-top: 1.15rem; border-top: 1px solid var(--line);">
+            <h3 style="margin-top: 0;">Novo pagamento/abatimento</h3>
+            {% if period.workflow_status == "DRAFT" or period.workflow_status == "CANCELLED" %}
+              <p class="muted">Pagamentos/abatimentos podem ser registrados apenas ap&oacute;s a finaliza&ccedil;&atilde;o da medi&ccedil;&atilde;o (e fora de cancelada).</p>
+            {% else %}
+              <form method="post" class="django-form-grid">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="add_settlement">
+                {{ settlement_form.as_p }}
+                <button type="submit" class="button primary">Registrar pagamento</button>
+              </form>
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    {# TAB 4: WORKFLOW & HISTORICO #}
+    <section id="tab-workflow" class="ui-tab-panel" role="tabpanel" hidden>
+      <div class="card">
+        <h2>Workflow administrativo</h2>
+        <p style="margin-top: 0;">
+          <strong>Status operacional atual:</strong>
+          <span class="status-pill {{ period.workflow_status|workflow_pill }}">{{ period.workflow_status|workflow_label }}</span>
+        </p>
+
+        {% if period.sent_note %}
+          <p><strong>Obs. envio:</strong> {{ period.sent_note }}</p>
+        {% endif %}
+        {% if period.review_note %}
+          <p><strong>Obs. avalia&ccedil;&atilde;o:</strong> {{ period.review_note }}</p>
+        {% endif %}
+        {% if period.authorization_note %}
+          <p><strong>Obs. autoriza&ccedil;&atilde;o:</strong> {{ period.authorization_note }}</p>
+        {% endif %}
+        {% if period.rejection_reason %}
+          <div class="excess-alert-box"><strong>Motivo da rejei&ccedil;&atilde;o:</strong> {{ period.rejection_reason }}</div>
+        {% endif %}
+        {% if period.cancellation_reason %}
+          <div class="excess-alert-box"><strong>Motivo do cancelamento:</strong> {{ period.cancellation_reason }}</div>
+        {% endif %}
+
+        {% if perms.billing.change_measurementperiod %}
+          <div class="workflow-action-grid">
+            {% if period.workflow_status == "FINALIZED" %}
+              <form method="post" class="workflow-action-box is-primary">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="workflow_send">
+                <strong>Avan&ccedil;ar para Enviada</strong>
+                <textarea name="sent_note" rows="2" placeholder="Observação opcional de envio"></textarea>
+                <div><button type="submit" class="button primary">Marcar como enviada</button></div>
+              </form>
+
+              {% if can_reopen_finalized %}
+                <details class="admin-accordion" style="border: 1px solid var(--warn-border); border-radius: var(--radius-md);">
+                  <summary>Reabrir como rascunho</summary>
+                  <div class="admin-accordion-body">
+                    <form method="post" style="display: flex; flex-direction: column; gap: 0.55rem;">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="workflow_reopen_finalized">
+                      <textarea name="workflow_note" rows="2" placeholder="Observação opcional de reabertura"></textarea>
+                      <label style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                        <input type="checkbox" name="confirm_reopen" required>
+                        Confirmo a reabertura da medi&ccedil;&atilde;o finalizada
+                      </label>
+                      <div><button type="submit" class="button">Reabrir como rascunho</button></div>
+                    </form>
+                  </div>
+                </details>
+              {% endif %}
+
+              <details class="admin-accordion" style="border: 1px solid var(--danger-border); border-radius: var(--radius-md);">
+                <summary style="color: var(--danger);">Cancelar medi&ccedil;&atilde;o</summary>
+                <div class="admin-accordion-body">
+                  <form method="post" style="display: flex; flex-direction: column; gap: 0.55rem;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="workflow_cancel">
+                    <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
+                    <div><button type="submit" class="button danger">Cancelar</button></div>
+                  </form>
+                </div>
+              </details>
+            {% elif period.workflow_status == "SENT" %}
+              <form method="post" class="workflow-action-box is-primary">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="workflow_review">
+                <strong>Iniciar avalia&ccedil;&atilde;o</strong>
+                <textarea name="review_note" rows="2" placeholder="Observação opcional de avaliação"></textarea>
+                <div><button type="submit" class="button primary">Marcar como em avalia&ccedil;&atilde;o</button></div>
+              </form>
+              <form method="post" class="workflow-action-box">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="workflow_return_finalized">
+                <strong>Retornar para corre&ccedil;&atilde;o</strong>
+                <textarea name="workflow_note" rows="2" placeholder="Observação opcional para correção"></textarea>
+                <div><button type="submit" class="button">Voltar para finalizada</button></div>
+              </form>
+              <details class="admin-accordion" style="border: 1px solid var(--danger-border); border-radius: var(--radius-md);">
+                <summary style="color: var(--danger);">Cancelar medi&ccedil;&atilde;o</summary>
+                <div class="admin-accordion-body">
+                  <form method="post" style="display: flex; flex-direction: column; gap: 0.55rem;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="workflow_cancel">
+                    <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
+                    <div><button type="submit" class="button danger">Cancelar</button></div>
+                  </form>
+                </div>
+              </details>
+            {% elif period.workflow_status == "IN_REVIEW" %}
+              <form method="post" class="workflow-action-box is-primary">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="workflow_authorize">
+                <strong>Autorizar medi&ccedil;&atilde;o</strong>
+                <textarea name="authorization_note" rows="2" placeholder="Observação opcional de autorização"></textarea>
+                <div><button type="submit" class="button primary">Autorizar</button></div>
+              </form>
+              <form method="post" class="workflow-action-box is-danger">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="workflow_reject">
+                <strong>Rejeitar medi&ccedil;&atilde;o</strong>
+                <textarea name="rejection_reason" rows="2" required placeholder="Motivo da rejeição"></textarea>
+                <div><button type="submit" class="button danger">Rejeitar</button></div>
+              </form>
+              <details class="admin-accordion" style="border: 1px solid var(--danger-border); border-radius: var(--radius-md);">
+                <summary style="color: var(--danger);">Cancelar medi&ccedil;&atilde;o</summary>
+                <div class="admin-accordion-body">
+                  <form method="post" style="display: flex; flex-direction: column; gap: 0.55rem;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="workflow_cancel">
+                    <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
+                    <div><button type="submit" class="button danger">Cancelar</button></div>
+                  </form>
+                </div>
+              </details>
+            {% elif period.workflow_status == "DRAFT" %}
+              <details class="admin-accordion" style="border: 1px solid var(--danger-border); border-radius: var(--radius-md);">
+                <summary style="color: var(--danger);">Cancelar medi&ccedil;&atilde;o em rascunho</summary>
+                <div class="admin-accordion-body">
+                  <form method="post" style="display: flex; flex-direction: column; gap: 0.55rem;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="workflow_cancel">
+                    <textarea name="cancellation_reason" rows="2" required placeholder="Motivo do cancelamento"></textarea>
+                    <div><button type="submit" class="button danger">Cancelar</button></div>
+                  </form>
+                </div>
+              </details>
+            {% elif period.workflow_status == "REJECTED" %}
+              <form method="post" class="workflow-action-box is-primary">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="workflow_reopen_rejected">
+                <strong>Reabrir medi&ccedil;&atilde;o rejeitada</strong>
+                <textarea name="workflow_note" rows="2" placeholder="Observação opcional de reabertura"></textarea>
+                <div><button type="submit" class="button primary">Reabrir como rascunho</button></div>
+              </form>
+            {% endif %}
+          </div>
+        {% endif %}
+
+        <h3>Hist&oacute;rico do workflow</h3>
+        <div class="table-scroll">
+          <table class="measurement-table">
+            <thead>
+              <tr>
+                <th>De</th>
+                <th>Para</th>
+                <th>Data/hora</th>
+                <th>Usu&aacute;rio</th>
+                <th>Observa&ccedil;&atilde;o</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for history in workflow_history %}
+                <tr>
+                  <td><span class="status-pill {{ history.from_status|workflow_pill }}">{{ history.from_status|workflow_label }}</span></td>
+                  <td><span class="status-pill {{ history.to_status|workflow_pill }}">{{ history.to_status|workflow_label }}</span></td>
+                  <td>{{ history.changed_at|date:"d/m/Y H:i" }}</td>
+                  <td>{{ history.changed_by|default:"-" }}</td>
+                  <td>{{ history.note|default:"-" }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="5">Sem movimenta&ccedil;&otilde;es de workflow.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    {# TAB 5: DADOS DA MEDICAO & INCC #}
+    <section id="tab-dados" class="ui-tab-panel" role="tabpanel" hidden>
+      <div class="card">
+        <h2>Dados da medi&ccedil;&atilde;o</h2>
+        {% if is_draft and perms.billing.change_measurementperiod %}
+          <form method="post" class="django-form-grid">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_period">
+            {{ period_form.as_p }}
+            <button type="submit" class="button primary">Salvar dados</button>
+          </form>
+        {% else %}
+          <dl class="meta-grid">
+            <div class="meta-grid-item"><dt>In&iacute;cio</dt><dd>{{ period.start_date|date:"d/m/Y" }}</dd></div>
+            <div class="meta-grid-item"><dt>Fim</dt><dd>{{ period.end_date|date:"d/m/Y" }}</dd></div>
+            <div class="meta-grid-item"><dt>Vencimento</dt><dd>{% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}N&atilde;o definido{% endif %}</dd></div>
+            <div class="meta-grid-item"><dt>Notas</dt><dd>{{ period.notes|default:"-" }}</dd></div>
+          </dl>
+          {% if can_edit_due_date and period.workflow_status != "CANCELLED" %}
+            <form method="post" class="actions" style="align-items: flex-end; margin-top: 0.75rem;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="update_due_date">
+              <div class="form-field">
+                {{ due_date_form.due_date.label_tag }}
+                {{ due_date_form.due_date }}
+                {{ due_date_form.due_date.errors }}
+              </div>
+              <button type="submit" class="button primary">Atualizar vencimento</button>
+            </form>
           {% endif %}
         {% endif %}
-      </p>
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="add_contracted">
-        <p>
-          {{ contracted_form.item.label_tag }}
-          {{ contracted_form.item }}
-          {{ contracted_form.item.errors }}
-        </p>
-        <p>
-          {{ contracted_form.location.label_tag }}
-          {{ contracted_form.location }}
-          {{ contracted_form.location.errors }}
-        </p>
-        <p>
-          {{ contracted_form.qty_period.label_tag }}
-          {{ contracted_form.qty_period }}
-          {{ contracted_form.qty_period.errors }}
-        </p>
-        <p>
-          {{ contracted_form.application_date.label_tag }}
-          {{ contracted_form.application_date }}
-          {{ contracted_form.application_date.errors }}
-        </p>
-        <p>
-          <label for="{{ contracted_form.use_today.id_for_label }}">
-            {{ contracted_form.use_today }} {{ contracted_form.use_today.label }}
-          </label>
-          {{ contracted_form.use_today.errors }}
-        </p>
-        <div id="contracted-additional-materials-block" style="display:none;">
-          <p>
-            <label for="{{ contracted_form.use_additional_materials.id_for_label }}">
-              {{ contracted_form.use_additional_materials }} {{ contracted_form.use_additional_materials.label }}
-            </label>
-            {{ contracted_form.use_additional_materials.errors }}
-          </p>
-          <div id="contracted-additional-materials-summary" class="muted" style="display:none;">
-            <strong>Este item possui materiais adicionais:</strong>
-            <ul id="contracted-additional-materials-list"></ul>
-          </div>
-        </div>
-        <p>
-          {{ contracted_form.application_reference.label_tag }}
-          {{ contracted_form.application_reference }}
-          {{ contracted_form.application_reference.errors }}
-          <span class="muted">{{ contracted_form.application_reference.help_text }}</span>
-        </p>
-        <div id="contracted-excess-inline" style="display:none;">
-          <p class="errors" id="contracted-excess-msg"></p>
-          <p>
-            {{ contracted_form.excess_justification.label_tag }}
-            {{ contracted_form.excess_justification }}
-            {{ contracted_form.excess_justification.errors }}
-          </p>
-        </div>
-        <p>
-          {{ contracted_form.note.label_tag }}
-          {{ contracted_form.note }}
-          {{ contracted_form.note.errors }}
-        </p>
-        <button type="submit">Adicionar</button>
-      </form>
-      {{ contracted_item_balances|json_script:"contracted-item-balances" }}
-      {{ contracted_item_additional_materials|json_script:"contracted-item-additional-materials" }}
-      <div
-        id="contracted-form-config"
-        hidden
-        data-item-id="{{ contracted_form.item.id_for_label }}"
-        data-qty-id="{{ contracted_form.qty_period.id_for_label }}"
-        data-application-date-id="{{ contracted_form.application_date.id_for_label }}"
-        data-use-today-id="{{ contracted_form.use_today.id_for_label }}"
-        data-use-additional-id="{{ contracted_form.use_additional_materials.id_for_label }}"
-        data-justification-id="{{ contracted_form.excess_justification.id_for_label }}"
-        data-today-iso="{{ today_iso }}"
-        data-is-bound="{{ contracted_form.is_bound|yesno:'true,false' }}"
-      ></div>
-      <script src="{% static 'billing/measurement_detail.js' %}" defer></script>
-    {% endif %}
-  </div>
+      </div>
 
-  <div class="card">
-    <h2>Linhas extras</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Descricao</th>
-          <th>Unidade</th>
-          <th>Local</th>
-          <th>Qtd</th>
-          <th>PU mat</th>
-          <th>PU mdo</th>
-          <th>Justificativa</th>
-          <th>Acoes</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for line in extra_lines %}
-          <tr>
-            <td>{{ line.extra_description }}</td>
-            <td>{{ line.extra_unit.code|default:"-" }}</td>
-            <td>{{ line.location.code|default:"-" }}</td>
-            <td>{{ line.qty_period|br_decimal:2 }}</td>
-            <td>{{ line.extra_pu_material|br_money }}</td>
-            <td>{{ line.extra_pu_labor|br_money }}</td>
-            <td>{{ line.justification|default:"-" }}</td>
-            <td>
-              {% if is_draft and perms.billing.change_measurementline %}
-                <a href="{% url 'billing:line_edit' line.id %}">Editar</a>
-              {% endif %}
-              {% if is_draft and perms.billing.delete_measurementline %}
-                <a href="{% url 'billing:line_delete' line.id %}">Excluir</a>
-              {% endif %}
-              {% if not is_draft or not perms.billing.change_measurementline and not perms.billing.delete_measurementline %}
-                -
-              {% endif %}
-            </td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="8">Sem linhas extras.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+      <div class="card">
+        <h2>Detalhamento INCC e Snapshot</h2>
+        {% if incc_error %}
+          <p class="errors">INCC: {{ incc_error }}</p>
+        {% else %}
+          <dl class="meta-grid">
+            <div class="meta-grid-item"><dt>&Iacute;ndice</dt><dd>{{ incc_data.code|default:"-" }}</dd></div>
+            <div class="meta-grid-item"><dt>M&ecirc;s base</dt><dd>{% if incc_data.base_month %}{{ incc_data.base_month|date:"m/Y" }}{% else %}-{% endif %}</dd></div>
+            <div class="meta-grid-item"><dt>M&ecirc;s refer&ecirc;ncia</dt><dd>{% if incc_data.ref_month %}{{ incc_data.ref_month|date:"m/Y" }}{% else %}-{% endif %}</dd></div>
+            <div class="meta-grid-item"><dt>Fator INCC</dt><dd class="mono">{{ incc_data.factor|br_decimal:6 }}</dd></div>
+            <div class="meta-grid-item"><dt>Aplica&ccedil;&atilde;o</dt><dd>{{ incc_data.apply_to|default:"-" }}</dd></div>
+          </dl>
+        {% endif %}
 
-    {% if is_draft and perms.billing.change_measurementperiod %}
-      <h3>Adicionar linha extra</h3>
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="add_extra">
-        {{ extra_form.as_p }}
-        <button type="submit">Adicionar extra</button>
-      </form>
-    {% endif %}
-  </div>
-
-  <div class="card" id="pagamentos">
-    <h2>Pagamentos / abatimentos</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Data</th>
-          <th>Valor</th>
-          <th>Metodo</th>
-          <th>Status</th>
-          <th>Referencia</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for settlement in settlements %}
-          <tr>
-            <td>{{ settlement.event_date }}</td>
-            <td>{{ settlement.amount|br_money }}</td>
-            <td>{{ settlement.method }}</td>
-            <td>{{ settlement.status }}</td>
-            <td>{{ settlement.reference|default:"-" }}</td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="5">Sem pagamentos.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-
-    {% if perms.billing.add_measurementsettlement %}
-      <h3>Novo pagamento/abatimento</h3>
-      {% if period.workflow_status == "DRAFT" or period.workflow_status == "CANCELLED" %}
-        <p class="muted">Pagamentos/abatimentos podem ser registrados apenas apos a finalizacao da medicao (e fora de CANCELLED).</p>
-      {% else %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="add_settlement">
-          {{ settlement_form.as_p }}
-          <button type="submit">Registrar</button>
-        </form>
-      {% endif %}
-    {% endif %}
+        {% if period.workflow_status != "DRAFT" %}
+          <h3>Snapshot congelado na finaliza&ccedil;&atilde;o</h3>
+          <dl class="meta-grid">
+            <div class="meta-grid-item"><dt>Material</dt><dd>{{ period.total_material_snapshot|br_money }}</dd></div>
+            <div class="meta-grid-item"><dt>M&atilde;o de obra</dt><dd>{{ period.total_labor_snapshot|br_money }}</dd></div>
+            <div class="meta-grid-item"><dt>Total</dt><dd>{{ period.total_total_snapshot|br_money }}</dd></div>
+            <div class="meta-grid-item"><dt>Total corrigido</dt><dd>{{ period.total_indexed_snapshot|br_money }}</dd></div>
+            <div class="meta-grid-item"><dt>&Iacute;ndice / Fator</dt><dd>{{ period.index_code_snapshot|default:"-" }} &middot; {{ period.index_factor_snapshot|br_decimal:6 }}</dd></div>
+          </dl>
+        {% endif %}
+      </div>
+    </section>
   </div>
 {% endblock %}
