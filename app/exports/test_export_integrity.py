@@ -243,12 +243,12 @@ class ExportIntegrityRegressionTests(TestCase):
         grouped = group_measurement_data_by_discipline(period2)
         rows = grouped["Eletrica Exp"]["contracted"]
         self.assertEqual(len(rows), 2)
-        # Line 1: previous=2 + 3 = 5 (50%); reference comes from MeasurementLineHistory.
-        self.assertEqual(rows[0][2], "101 | Quarto Suite")
-        self.assertEqual(rows[0][7], Decimal("5.000"))
-        self.assertEqual(rows[0][8], Decimal("0.5"))
-        # Line 2: running accumulated = 2 + 3 + 4 = 9 (90%), not 2 + 4 = 6.
-        self.assertEqual(rows[1][2], "102 | Banheiro Social")
+        # Line 1 (ordenacao por local exato): previous=2 + 4 = 6 (60%); referencia vem do MeasurementLineHistory.
+        self.assertEqual(rows[0][2], "Banheiro Social - 102")
+        self.assertEqual(rows[0][7], Decimal("6.000"))
+        self.assertEqual(rows[0][8], Decimal("0.6"))
+        # Line 2: running accumulated = 2 + 4 + 3 = 9 (90%), not 2 + 3 = 5.
+        self.assertEqual(rows[1][2], "Quarto Suite - 101")
         self.assertEqual(rows[1][7], Decimal("9.000"))
         self.assertEqual(rows[1][8], Decimal("0.9"))
 

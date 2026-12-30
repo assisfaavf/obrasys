@@ -338,3 +338,38 @@ class BillingPostViewsCoverageTests(TestCase):
                     with patch(target_fn, return_value=(err_record, None)):
                         resp = self.client.post(url)
                     self.assertRedirects(resp, fallback_redirect)
+
+    def test_measurement_export_xlsx_forwards_detail_mode_and_renders_dropdown(self):
+        period = self._create_period()
+        detail_resp = self.client.get(reverse("billing:measurement_detail", args=[period.id]))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, 'name="detail_mode"')
+        self.assertContains(detail_resp, 'value="by_location"')
+        self.assertContains(detail_resp, 'value="consolidated"')
+
+        url = reverse("billing:measurement_export_xlsx", args=[period.id])
+        with tempfile.TemporaryDirectory() as tmp:
+            sample_xlsx = Path(tmp) / "export_mode.xlsx"
+            sample_xlsx.write_bytes(b"PK\x03\x04fake-xlsx")
+            ok_record = MeasurementExport(status=ExportStatus.OK, export_type=ExportType.XLSX_BOLETIM)
+
+            for posted, expected in (
+                ("consolidated", "consolidated"),
+                ("by_location", "by_location"),
+                ("invalido", "by_location"),
+            ):
+                with patch(
+                    "billing.views.generate_xlsx_boletim",
+                    return_value=(ok_record, sample_xlsx),
+                ) as mock_gen:
+                    resp = self.client.post(url, {"detail_mode": posted})
+                self.assertEqual(resp.status_code, 200)
+                mock_gen.assert_called_once_with(
+                    period.id,
+                    detail_mode=expected,
+                    created_by=self.user,
+                )
+                for closer in list(getattr(resp, "_resource_closers", ())):
+                    closer()
+                if hasattr(resp, "_resource_closers"):
+                    resp._resource_closers.clear()

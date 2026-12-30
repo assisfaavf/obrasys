@@ -20,7 +20,15 @@ def measurement_export_xlsx_view(request, measurement_id: int):
 
     period = get_object_or_404(MeasurementPeriod, pk=measurement_id)
     ensure_project_access(request.user, period.project_id)
-    export_record, xlsx_path = billing_views.generate_xlsx_boletim(period.id, created_by=request.user)
+    detail_mode = (request.POST.get("detail_mode") or "by_location").strip().lower()
+    if detail_mode not in {"by_location", "consolidated"}:
+        detail_mode = "by_location"
+
+    export_record, xlsx_path = billing_views.generate_xlsx_boletim(
+        period.id,
+        detail_mode=detail_mode,
+        created_by=request.user,
+    )
 
     if export_record.status != ExportStatus.OK or xlsx_path is None:
         logger.warning(

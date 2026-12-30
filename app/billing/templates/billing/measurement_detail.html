@@ -21,8 +21,12 @@
     {% endif %}
     {% if perms.exports.add_measurementexport %}
       {% if boletim_template_available %}
-        <form method="post" action="{% url 'billing:measurement_export_xlsx' period.id %}">
+        <form method="post" action="{% url 'billing:measurement_export_xlsx' period.id %}" style="display: inline-flex; gap: 6px; align-items: center;">
           {% csrf_token %}
+          <select name="detail_mode" aria-label="Formato do Boletim Excel">
+            <option value="by_location" selected>Por local exato</option>
+            <option value="consolidated">Sem local (consolidado)</option>
+          </select>
           <button type="submit">Gerar Boletim Excel</button>
         </form>
       {% else %}
