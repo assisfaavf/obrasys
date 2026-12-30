@@ -4,35 +4,35 @@
     <table class="stock-movements-table">
       <thead>
         <tr>
-          <th style="white-space: nowrap; width: 120px;">Data</th>
-          <th style="white-space: nowrap; width: 130px;">Tipo</th>
+          <th style="width: 125px;">Data</th>
+          <th style="width: 135px;">Tipo</th>
           <th style="min-width: 190px;">Material</th>
-          <th style="min-width: 140px;">Origem/local</th>
+          <th style="min-width: 140px;">Origem / local</th>
           <th style="min-width: 120px;">Destino</th>
-          <th style="white-space: nowrap; width: 100px;">Quantidade</th>
-          <th style="white-space: nowrap; width: 95px;">Saldo apos</th>
-          <th style="white-space: nowrap; width: 105px;">Usuario</th>
-          <th style="min-width: 180px;">Observacao</th>
+          <th style="width: 110px;">Quantidade</th>
+          <th style="width: 100px;">Saldo ap&oacute;s</th>
+          <th style="width: 105px;">Usu&aacute;rio</th>
+          <th style="min-width: 180px;">Observa&ccedil;&atilde;o</th>
         </tr>
       </thead>
       <tbody>
         {% for row in rows %}
           <tr>
             <td style="white-space: nowrap;"><a href="{{ row.movement_admin_url }}">{{ row.occurred_at|date:"d/m/Y H:i" }}</a></td>
-            <td>{{ row.movement_type }}</td>
-            <td><a href="{{ row.material_admin_url }}">{{ row.material_name }}</a></td>
+            <td><span class="status-pill status-pill-neutral">{{ row.movement_type }}</span></td>
+            <td><a href="{{ row.material_admin_url }}"><strong>{{ row.material_name }}</strong></a></td>
             <td><a href="{{ row.location_admin_url }}">{{ row.location.name }}</a></td>
             <td>
               {% if row.target_location %}
                 <a href="{{ row.target_location_admin_url }}">{{ row.target_location.name }}</a>
-                {% if row.movement.target_material_id %}<small>{{ row.movement.target_material }}</small>{% endif %}
+                {% if row.movement.target_material_id %}<div class="muted" style="font-size: 0.8rem;">{{ row.movement.target_material }}</div>{% endif %}
               {% else %}
-                -
+                <span class="muted">-</span>
               {% endif %}
             </td>
-            <td style="white-space: nowrap;">{{ row.quantity|quantity_for_unit:row.unit }} {{ row.unit }}</td>
-            <td style="white-space: nowrap;">{{ row.balance_after|quantity_for_unit:row.unit }}</td>
-            <td style="white-space: nowrap;">{% if row.created_by %}{{ row.created_by }}{% else %}-{% endif %}</td>
+            <td class="num"><strong>{{ row.quantity|quantity_for_unit:row.unit }} {{ row.unit }}</strong></td>
+            <td class="num">{{ row.balance_after|quantity_for_unit:row.unit }}</td>
+            <td style="white-space: nowrap;">{% if row.created_by %}{{ row.created_by }}{% else %}<span class="muted">-</span>{% endif %}</td>
             <td style="overflow-wrap: anywhere;">{{ row.note_display|default:"-" }}</td>
           </tr>
         {% endfor %}
@@ -40,5 +40,5 @@
     </table>
   </div>
 {% else %}
-  <p class="muted">Nenhuma movimentacao encontrada.</p>
+  <div class="empty-state">Nenhuma movimenta&ccedil;&atilde;o encontrada.</div>
 {% endif %}

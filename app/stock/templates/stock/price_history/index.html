@@ -1,86 +1,92 @@
 {% extends "billing/base.html" %}
 {% load stock_format %}
 
-{% block title %}Hist&oacute;rico de pre&ccedil;os{% if project %} · {{ project }}{% endif %}{% endblock %}
+{% block title %}Hist&oacute;rico de pre&ccedil;os{% if project %} · {{ project }}{% endif %} | Obrasys{% endblock %}
 {% block back_url %}{% if project %}{% url 'stock:project_stock' project.pk %}{% else %}{% url 'stock:reports_home' %}{% endif %}{% endblock %}
 
 {% block content %}
-  <h1>Hist&oacute;rico de pre&ccedil;os</h1>
-  <p class="muted">
-    {% if project %}{{ project }} · {% endif %}
-    Acompanhamento de pre&ccedil;os unit&aacute;rios na unidade de estoque a partir de NF-e confirmadas.
-  </p>
-
-  <div class="actions">
-    {% if project %}
-      <a href="{% url 'stock:project_stock' project.pk %}">Voltar ao estoque da obra</a>
-      <a href="{% url 'stock:project_stock_balances' project.pk %}">Saldo por almoxarifado</a>
-    {% else %}
-      <a href="{% url 'stock:reports_home' %}">Resumo geral</a>
-      <a href="{% url 'stock:report_by_project' %}">Estoque por obra</a>
-      <a href="{% url 'stock:report_by_location' %}">Saldos de estoque</a>
-    {% endif %}
-  </div>
-
-  <div class="kpi-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 16px 0;">
-    <div class="card" style="margin: 0;">
-      <div class="muted">Materiais com pre&ccedil;o</div>
-      <div style="font-size: 1.4rem; font-weight: 700;">{{ overview.kpis.materials_with_price }}</div>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Hist&oacute;rico de pre&ccedil;os</h1>
+      <p class="page-subtitle">
+        {% if project %}<strong>{{ project }}</strong> &middot; {% endif %}
+        Acompanhamento de pre&ccedil;os unit&aacute;rios na unidade de estoque a partir de NF-e confirmadas.
+      </p>
     </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Compras registradas</div>
-      <div style="font-size: 1.4rem; font-weight: 700;">{{ overview.kpis.total_purchases }}</div>
-    </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Materiais em alta</div>
-      <div style="font-size: 1.4rem; font-weight: 700;" class="errors">{{ overview.kpis.increases_count }}</div>
-    </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Materiais em queda</div>
-      <div style="font-size: 1.4rem; font-weight: 700; color: #166534;">{{ overview.kpis.decreases_count }}</div>
-    </div>
-  </div>
-
-  <form method="get" class="actions" aria-label="Filtros de hist&oacute;rico de pre&ccedil;os">
-    <div>
-      <label for="id_material_name">Material</label>
-      <input id="id_material_name" type="search" name="material_name" value="{{ material_name }}" placeholder="Nome, c&oacute;digo ou marca">
-    </div>
-    <div>
-      <label for="id_supplier">Fornecedor</label>
-      <input id="id_supplier" type="search" name="supplier" value="{{ supplier }}" list="supplier-options" placeholder="Nome do fornecedor">
-      <datalist id="supplier-options">
-        {% for sup in overview.suppliers %}
-          <option value="{{ sup }}"></option>
-        {% endfor %}
-      </datalist>
-    </div>
-    <button type="submit" class="button primary">Filtrar</button>
-    {% if has_filters %}
+    <div class="actions" style="margin: 0;">
       {% if project %}
-        <a href="{% url 'stock:project_price_history' project.pk %}">Limpar filtros</a>
+        <a class="button sm" href="{% url 'stock:project_stock_balances' project.pk %}">Saldo por almoxarifado</a>
       {% else %}
-        <a href="{% url 'stock:report_price_history' %}">Limpar filtros</a>
+        <a class="button sm" href="{% url 'stock:reports_home' %}">Resumo geral</a>
+        <a class="button sm" href="{% url 'stock:report_by_project' %}">Estoque por obra</a>
+        <a class="button sm" href="{% url 'stock:report_by_location' %}">Saldos de estoque</a>
       {% endif %}
-    {% endif %}
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <article class="kpi-card">
+      <span class="kpi-label">Materiais com pre&ccedil;o</span>
+      <strong class="kpi-value">{{ overview.kpis.materials_with_price }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Compras registradas</span>
+      <strong class="kpi-value">{{ overview.kpis.total_purchases }}</strong>
+    </article>
+    <article class="kpi-card{% if overview.kpis.increases_count %} kpi-card-danger{% endif %}">
+      <span class="kpi-label">Materiais em alta</span>
+      <strong class="kpi-value errors">{{ overview.kpis.increases_count }}</strong>
+    </article>
+    <article class="kpi-card{% if overview.kpis.decreases_count %} kpi-card-ok{% endif %}">
+      <span class="kpi-label">Materiais em queda</span>
+      <strong class="kpi-value ok">{{ overview.kpis.decreases_count }}</strong>
+    </article>
+  </div>
+
+  <form method="get" class="card" aria-label="Filtros de hist&oacute;rico de pre&ccedil;os">
+    <div class="form-grid">
+      <div class="form-field">
+        <label for="id_material_name">Material</label>
+        <input id="id_material_name" type="search" name="material_name" value="{{ material_name }}" placeholder="Nome, código ou marca">
+      </div>
+      <div class="form-field">
+        <label for="id_supplier">Fornecedor</label>
+        <input id="id_supplier" type="search" name="supplier" value="{{ supplier }}" list="supplier-options" placeholder="Nome do fornecedor">
+        <datalist id="supplier-options">
+          {% for sup in overview.suppliers %}
+            <option value="{{ sup }}"></option>
+          {% endfor %}
+        </datalist>
+      </div>
+    </div>
+    <div class="actions" style="margin-bottom: 0;">
+      <button type="submit" class="button primary">Filtrar</button>
+      {% if has_filters %}
+        {% if project %}
+          <a href="{% url 'stock:project_price_history' project.pk %}">Limpar filtros</a>
+        {% else %}
+          <a href="{% url 'stock:report_price_history' %}">Limpar filtros</a>
+        {% endif %}
+      {% endif %}
+    </div>
   </form>
 
   <section class="card">
     <h2>Resumo de pre&ccedil;os por material</h2>
     {% if overview.summary_rows %}
       <div class="table-scroll">
-        <table>
+        <table class="stock-data-table">
           <thead>
             <tr>
               <th>Material</th>
               <th>Und</th>
-              <th>Pre&ccedil;o atual</th>
-              <th>Pre&ccedil;o anterior</th>
-              <th>Varia&ccedil;&atilde;o</th>
-              <th>Menor / Maior</th>
+              <th class="num">Pre&ccedil;o atual</th>
+              <th class="num">Pre&ccedil;o anterior</th>
+              <th class="num">Varia&ccedil;&atilde;o</th>
+              <th class="num">Menor / Maior</th>
               <th>&Uacute;ltimo fornecedor</th>
               <th>&Uacute;ltima data</th>
-              <th>Compras</th>
+              <th class="num">Compras</th>
               <th>A&ccedil;&atilde;o</th>
             </tr>
           </thead>
@@ -89,29 +95,29 @@
               <tr>
                 <td><a href="{{ row.history_url }}"><strong>{{ row.material_name }}</strong></a></td>
                 <td>{{ row.unit }}</td>
-                <td><strong>{{ row.current_formatted }}</strong></td>
-                <td>{{ row.previous_formatted }}</td>
-                <td>
+                <td class="num"><strong>{{ row.current_formatted }}</strong></td>
+                <td class="num">{{ row.previous_formatted }}</td>
+                <td class="num">
                   {% if row.direction == "up" %}
                     <strong class="errors">{{ row.delta_formatted }}</strong>
                   {% elif row.direction == "down" %}
-                    <strong style="color: #166534;">{{ row.delta_formatted }}</strong>
+                    <strong class="ok">{{ row.delta_formatted }}</strong>
                   {% else %}
                     <span class="muted">{{ row.delta_formatted }}</span>
                   {% endif %}
                 </td>
-                <td>{{ row.min_formatted }} / {{ row.max_formatted }}</td>
+                <td class="num">{{ row.min_formatted }} / {{ row.max_formatted }}</td>
                 <td>{{ row.current_supplier }}</td>
                 <td>{{ row.current_received_on|date:"d/m/Y" }}</td>
-                <td>{{ row.purchases_count }}</td>
-                <td><a href="{{ row.history_url }}">Ver hist&oacute;rico</a></td>
+                <td class="num">{{ row.purchases_count }}</td>
+                <td><a class="button sm" href="{{ row.history_url }}">Ver hist&oacute;rico</a></td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
     {% else %}
-      <p class="muted">Nenhum hist&oacute;rico de pre&ccedil;o encontrado para os filtros informados. Confirme NF-e com pre&ccedil;o unit&aacute;rio para alimentar esta aba.</p>
+      <div class="empty-state">Nenhum hist&oacute;rico de pre&ccedil;o encontrado para os filtros informados. Confirme NF-e com pre&ccedil;o unit&aacute;rio para alimentar esta aba.</div>
     {% endif %}
   </section>
 
@@ -119,16 +125,16 @@
     <section class="card">
       <h2>Registros recentes de compra (datas e fornecedores)</h2>
       <div class="table-scroll">
-        <table>
+        <table class="stock-data-table">
           <thead>
             <tr>
               <th>Data</th>
               <th>Material</th>
               <th>Fornecedor</th>
               <th>NF-e</th>
-              <th>Qtd. estoque</th>
-              <th>Pre&ccedil;o unit.</th>
-              <th>Varia&ccedil;&atilde;o</th>
+              <th class="num">Qtd. estoque</th>
+              <th class="num">Pre&ccedil;o unit.</th>
+              <th class="num">Varia&ccedil;&atilde;o</th>
             </tr>
           </thead>
           <tbody>
@@ -137,9 +143,9 @@
                 <td>{{ entry.received_on|date:"d/m/Y" }}</td>
                 <td>
                   {% if project %}
-                    <a href="{% url 'stock:project_material_price_history' project.pk entry.material.pk %}">{{ entry.material.name }}</a>
+                    <a href="{% url 'stock:project_material_price_history' project.pk entry.material.pk %}"><strong>{{ entry.material.name }}</strong></a>
                   {% else %}
-                    <a href="{% url 'stock:report_material_price_history' entry.material.pk %}">{{ entry.material.name }}</a>
+                    <a href="{% url 'stock:report_material_price_history' entry.material.pk %}"><strong>{{ entry.material.name }}</strong></a>
                   {% endif %}
                 </td>
                 <td>{{ entry.supplier }}</td>
@@ -148,13 +154,13 @@
                     {% if entry.invoice_number %}NF-e {{ entry.invoice_number }}{% else %}Recebimento #{{ entry.receipt_id }}{% endif %}
                   </a>
                 </td>
-                <td>{{ entry.confirmed_quantity|quantity_for_unit:entry.confirmed_unit }} {{ entry.confirmed_unit }}</td>
-                <td><strong>{{ entry.stock_unit_price_formatted }}</strong> / {{ entry.confirmed_unit }}</td>
-                <td>
+                <td class="num">{{ entry.confirmed_quantity|quantity_for_unit:entry.confirmed_unit }} {{ entry.confirmed_unit }}</td>
+                <td class="num"><strong>{{ entry.stock_unit_price_formatted }}</strong> / {{ entry.confirmed_unit }}</td>
+                <td class="num">
                   {% if entry.direction == "up" %}
                     <strong class="errors">{{ entry.delta_formatted }}</strong>
                   {% elif entry.direction == "down" %}
-                    <strong style="color: #166534;">{{ entry.delta_formatted }}</strong>
+                    <strong class="ok">{{ entry.delta_formatted }}</strong>
                   {% else %}
                     <span class="muted">{{ entry.delta_formatted }}</span>
                   {% endif %}

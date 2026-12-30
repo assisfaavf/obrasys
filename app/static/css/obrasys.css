@@ -1196,6 +1196,80 @@ th {
   white-space: normal;
 }
 
+/* Stock tables & grouped toolbars (UI-3) */
+.warehouse-balances-table th,
+.stock-movements-table th,
+.stock-data-table th {
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.warehouse-balances-table td:nth-child(3),
+.warehouse-balances-table td:nth-child(5),
+.warehouse-balances-table td:nth-child(6) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.warehouse-balances-table td:nth-child(4) {
+  text-align: center;
+  white-space: nowrap;
+}
+.receipt-confirmed-table td:nth-child(2),
+.receipt-confirmed-table td:nth-last-child(2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stock-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.15rem;
+  padding: 0.85rem 1.1rem;
+  margin: 0.75rem 0 1.15rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+.stock-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.stock-toolbar-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-right: 0.15rem;
+}
+.stock-toolbar-sep {
+  width: 1px;
+  height: 1.6rem;
+  background: var(--line);
+}
+
+.receipt-item-card {
+  border-left: 4px solid var(--brand);
+}
+.receipt-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.85rem;
+  padding: 0.5rem 0.75rem;
+  margin: 0 0 0.85rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+}
+
 tbody tr:hover > td { background: var(--surface-hover); }
 
 td.cell-excess {

@@ -1,10 +1,13 @@
 {% load stock_format %}
 <section class="card" aria-labelledby="saldo-por-almoxarifado">
   {% if not has_page_heading %}
-    <h2 id="saldo-por-almoxarifado">Saldo por almoxarifado</h2>
+    <div class="section-heading">
+      <h2 id="saldo-por-almoxarifado">Saldo por almoxarifado</h2>
+      <span class="status-pill status-pill-neutral">{{ rows|length }} item(ns)</span>
+    </div>
   {% endif %}
   <div class="table-scroll">
-    <table aria-labelledby="saldo-por-almoxarifado">
+    <table class="warehouse-balances-table" aria-labelledby="saldo-por-almoxarifado">
       <thead>
         <tr>
           <th scope="col">Almoxarifado</th>
@@ -21,11 +24,11 @@
             <td>{{ row.location_name }}</td>
             <td>
               {% if row.price_history_url %}
-                <a href="{{ row.price_history_url }}">{{ row.material_name }}</a>
+                <a href="{{ row.price_history_url }}"><strong>{{ row.material_name }}</strong></a>
               {% else %}
-                {{ row.material_name }}
+                <strong>{{ row.material_name }}</strong>
               {% endif %}
-              {% if row.material.is_supply %} · Insumo{% endif %}
+              {% if row.material.is_supply %} <span class="status-pill status-pill-neutral">Insumo</span>{% endif %}
             </td>
             <td>{{ row.quantity|quantity_for_unit:row.unit }}</td>
             <td>{{ row.unit }}</td>
@@ -34,7 +37,7 @@
               {% if row.price_direction == "up" %}
                 <strong class="errors">{{ row.price_delta_formatted }}</strong>
               {% elif row.price_direction == "down" %}
-                <strong style="color: #166534;">{{ row.price_delta_formatted }}</strong>
+                <strong class="ok">{{ row.price_delta_formatted }}</strong>
               {% else %}
                 <span class="muted">{{ row.price_delta_formatted }}</span>
               {% endif %}

@@ -1,75 +1,73 @@
 {% extends "billing/base.html" %}
 {% load stock_format %}
 
-{% block title %}Hist&oacute;rico de pre&ccedil;os · {{ material.name }}{% endblock %}
+{% block title %}Hist&oacute;rico de pre&ccedil;os · {{ material.name }} | Obrasys{% endblock %}
 {% block back_url %}{% if project %}{% url 'stock:project_price_history' project.pk %}{% else %}{% url 'stock:report_price_history' %}{% endif %}{% endblock %}
 
 {% block content %}
-  <h1>Hist&oacute;rico de pre&ccedil;os &mdash; {{ material.name }}</h1>
-  <p class="muted">
-    C&oacute;digo: {{ material.code }} · Unidade de estoque: <strong>{{ material.unit.code }}</strong>
-    {% if material.brand %} · Marca: {{ material.brand }}{% endif %}
-    {% if material.category %} · Categoria: {{ material.category }}{% endif %}
-    {% if project %} · Obra: {{ project }}{% endif %}
-  </p>
-
-  <div class="actions">
-    {% if project %}
-      <a href="{% url 'stock:project_price_history' project.pk %}">Voltar ao hist&oacute;rico de pre&ccedil;os</a>
-      <a href="{% url 'stock:project_stock' project.pk %}">Estoque da obra</a>
-    {% else %}
-      <a href="{% url 'stock:report_price_history' %}">Voltar ao hist&oacute;rico de pre&ccedil;os</a>
-      <a href="{% url 'stock:reports_home' %}">Relat&oacute;rios de estoque</a>
-    {% endif %}
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>{{ material.name }}</h1>
+      <p class="page-subtitle">
+        C&oacute;digo: <span class="mono">{{ material.code }}</span> &middot;
+        Unidade de estoque: <strong>{{ material.unit.code }}</strong>
+        {% if material.brand %} &middot; Marca: {{ material.brand }}{% endif %}
+        {% if material.category %} &middot; Categoria: {{ material.category }}{% endif %}
+        {% if project %} &middot; Obra: <strong>{{ project }}</strong>{% endif %}
+      </p>
+    </div>
+    <div class="actions" style="margin: 0;">
+      {% if project %}
+        <a class="button sm" href="{% url 'stock:project_stock' project.pk %}">Estoque da obra</a>
+      {% else %}
+        <a class="button sm" href="{% url 'stock:reports_home' %}">Relat&oacute;rios de estoque</a>
+      {% endif %}
+    </div>
   </div>
 
-  <div class="kpi-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 16px 0;">
-    <div class="card" style="margin: 0;">
-      <div class="muted">Pre&ccedil;o atual ({{ material.unit.code }})</div>
-      <div style="font-size: 1.35rem; font-weight: 700;">{{ history.current_formatted }}</div>
-    </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Varia&ccedil;&atilde;o (&uacute;ltima compra)</div>
-      <div style="font-size: 1.35rem; font-weight: 700;{% if history.direction == 'down' %} color: #166534;{% endif %}"{% if history.direction == "up" %} class="errors"{% endif %}>
-        {{ history.delta_formatted }}
-      </div>
-    </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Varia&ccedil;&atilde;o acumulada</div>
-      <div style="font-size: 1.35rem; font-weight: 700;{% if history.overall_direction == 'down' %} color: #166534;{% endif %}"{% if history.overall_direction == "up" %} class="errors"{% endif %}>
-        {{ history.overall_delta_formatted }}
-      </div>
-    </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Menor / Maior pre&ccedil;o</div>
-      <div style="font-size: 1.1rem; font-weight: 700;">{{ history.min_formatted }} / {{ history.max_formatted }}</div>
-    </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Pre&ccedil;o m&eacute;dio</div>
-      <div style="font-size: 1.35rem; font-weight: 700;">{{ history.avg_formatted }}</div>
-    </div>
-    <div class="card" style="margin: 0;">
-      <div class="muted">Compras / Fornecedores</div>
-      <div style="font-size: 1.35rem; font-weight: 700;">{{ history.purchases_count }} / {{ history.suppliers_count }}</div>
-    </div>
+  <div class="kpi-grid">
+    <article class="kpi-card">
+      <span class="kpi-label">Pre&ccedil;o atual ({{ material.unit.code }})</span>
+      <strong class="kpi-value">{{ history.current_formatted }}</strong>
+    </article>
+    <article class="kpi-card{% if history.direction == 'up' %} kpi-card-danger{% elif history.direction == 'down' %} kpi-card-ok{% endif %}">
+      <span class="kpi-label">Varia&ccedil;&atilde;o (&uacute;ltima compra)</span>
+      <strong class="kpi-value{% if history.direction == 'up' %} errors{% elif history.direction == 'down' %} ok{% endif %}">{{ history.delta_formatted }}</strong>
+    </article>
+    <article class="kpi-card{% if history.overall_direction == 'up' %} kpi-card-danger{% elif history.overall_direction == 'down' %} kpi-card-ok{% endif %}">
+      <span class="kpi-label">Varia&ccedil;&atilde;o acumulada</span>
+      <strong class="kpi-value{% if history.overall_direction == 'up' %} errors{% elif history.overall_direction == 'down' %} ok{% endif %}">{{ history.overall_delta_formatted }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Menor / Maior pre&ccedil;o</span>
+      <strong class="kpi-value" style="font-size: 1.15rem;">{{ history.min_formatted }} / {{ history.max_formatted }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Pre&ccedil;o m&eacute;dio</span>
+      <strong class="kpi-value">{{ history.avg_formatted }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Compras / Fornecedores</span>
+      <strong class="kpi-value">{{ history.purchases_count }} / {{ history.suppliers_count }}</strong>
+    </article>
   </div>
 
   <section class="card">
     <h2>Linha do tempo de compras</h2>
     {% if history.entries %}
       <div class="table-scroll">
-        <table>
+        <table class="stock-data-table">
           <thead>
             <tr>
-              <th>Data recebimento</th>
+              <th>Recebimento</th>
               <th>Emiss&atilde;o NF-e</th>
               <th>Fornecedor</th>
               <th>NF-e</th>
-              <th>Qtd. NF-e</th>
-              <th>Pre&ccedil;o NF-e</th>
-              <th>Qtd. estoque</th>
-              <th>Pre&ccedil;o estoque ({{ material.unit.code }})</th>
-              <th>Varia&ccedil;&atilde;o vs anterior</th>
+              <th class="num">Qtd. NF-e</th>
+              <th class="num">Pre&ccedil;o NF-e</th>
+              <th class="num">Qtd. estoque</th>
+              <th class="num">Pre&ccedil;o estoque ({{ material.unit.code }})</th>
+              <th class="num">Varia&ccedil;&atilde;o</th>
             </tr>
           </thead>
           <tbody>
@@ -83,15 +81,15 @@
                     {% if entry.invoice_number %}NF-e {{ entry.invoice_number }}{% else %}#{{ entry.receipt_id }}{% endif %}
                   </a>
                 </td>
-                <td>{{ entry.original_quantity|quantity_for_unit:entry.original_unit }} {{ entry.original_unit }}</td>
-                <td>{{ entry.original_unit_price_formatted }} / {{ entry.original_unit }}</td>
-                <td>{{ entry.confirmed_quantity|quantity_for_unit:entry.confirmed_unit }} {{ entry.confirmed_unit }}</td>
-                <td><strong>{{ entry.stock_unit_price_formatted }}</strong> / {{ entry.confirmed_unit }}</td>
-                <td>
+                <td class="num">{{ entry.original_quantity|quantity_for_unit:entry.original_unit }} {{ entry.original_unit }}</td>
+                <td class="num">{{ entry.original_unit_price_formatted }} / {{ entry.original_unit }}</td>
+                <td class="num">{{ entry.confirmed_quantity|quantity_for_unit:entry.confirmed_unit }} {{ entry.confirmed_unit }}</td>
+                <td class="num"><strong>{{ entry.stock_unit_price_formatted }}</strong> / {{ entry.confirmed_unit }}</td>
+                <td class="num">
                   {% if entry.direction == "up" %}
                     <strong class="errors">{{ entry.delta_formatted }}</strong>
                   {% elif entry.direction == "down" %}
-                    <strong style="color: #166534;">{{ entry.delta_formatted }}</strong>
+                    <strong class="ok">{{ entry.delta_formatted }}</strong>
                   {% else %}
                     <span class="muted">{{ entry.delta_formatted }}</span>
                   {% endif %}
@@ -102,7 +100,7 @@
         </table>
       </div>
     {% else %}
-      <p class="muted">Este material ainda n&atilde;o possui NF-e confirmadas com pre&ccedil;o unit&aacute;rio registrado.</p>
+      <div class="empty-state">Este material ainda n&atilde;o possui NF-e confirmadas com pre&ccedil;o unit&aacute;rio registrado.</div>
     {% endif %}
   </section>
 {% endblock %}

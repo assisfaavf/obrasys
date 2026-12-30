@@ -5,106 +5,158 @@
 {% block back_url %}{{ receipts_url }}{% endblock %}
 
 {% block content %}
-  <h1>{% if receipt.confirmed_at %}Recebimento confirmado{% else %}Conferir recebimento{% endif %}</h1>
-  <div class="actions">
-    <a href="{{ receipts_url }}">Voltar aos recebimentos</a>
-    {% if receipt.access_key %}<a class="button" href="{{ pdf_url }}">Baixar NF-e (PDF)</a>{% endif %}
-    {% if receipt.has_original_xml %}<a class="button" href="{{ xml_url }}">Baixar XML original</a>{% endif %}
+  <div class="page-header">
+    <div class="page-header-text">
+      <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+        <h1 style="margin: 0;">{% if receipt.confirmed_at %}Recebimento confirmado{% else %}Conferir recebimento{% endif %}</h1>
+        {% if receipt.confirmed_at %}
+          <span class="status-pill status-pill-ok">Confirmado</span>
+        {% elif receipt.draft_saved_at %}
+          <span class="status-pill status-pill-warning">Rascunho salvo</span>
+        {% else %}
+          <span class="status-pill status-pill-info">A conferir</span>
+        {% endif %}
+      </div>
+      <p class="page-subtitle" style="margin-top: 0.25rem;">
+        Recebimento <strong>#{{ receipt.pk }}</strong>
+        {% if receipt.invoice_number %} &middot; NF-e <strong>{{ receipt.invoice_number }}</strong>{% endif %}
+      </p>
+    </div>
+
+    <div class="actions" style="margin: 0;">
+      {% if receipt.access_key %}<a class="button primary" href="{{ pdf_url }}">Baixar NF-e (PDF)</a>{% endif %}
+      {% if receipt.has_original_xml %}<a class="button" href="{{ xml_url }}">Baixar XML original</a>{% endif %}
+    </div>
   </div>
-  <dl>
-    <dt>Origem</dt><dd>{{ receipt.source }}</dd>
-    {% if receipt.confirmed_at and not multiple_destinations %}<dt>Destino</dt><dd>{{ receipt.destination }}</dd>{% endif %}
-    <dt>Data do recebimento</dt><dd>{{ receipt.received_on|date:"d/m/Y" }}</dd>
+
+  <dl class="meta-grid">
+    <div class="meta-grid-item"><dt>Origem</dt><dd>{{ receipt.source }}</dd></div>
+    {% if receipt.confirmed_at and not multiple_destinations %}
+      <div class="meta-grid-item"><dt>Destino</dt><dd>{{ receipt.destination }}</dd></div>
+    {% endif %}
+    <div class="meta-grid-item"><dt>Data do recebimento</dt><dd>{{ receipt.received_on|date:"d/m/Y" }}</dd></div>
     {% if receipt.access_key %}
-      <dt>NF-e {{ receipt.invoice_number }}</dt><dd>{{ receipt.access_key }}</dd>
-      <dt>Emiss&atilde;o</dt><dd>{{ receipt.issued_on|date:"d/m/Y" }}</dd>
-      {% if not receipt.has_original_xml %}<dt>Fonte dos dados</dt><dd>Planilha de NF-e, sem XML original anexado.</dd>{% endif %}
+      <div class="meta-grid-item"><dt>Emiss&atilde;o</dt><dd>{{ receipt.issued_on|date:"d/m/Y" }}</dd></div>
+      <div class="meta-grid-item" style="grid-column: span 2;"><dt>Chave NF-e {{ receipt.invoice_number }}</dt><dd class="mono" style="word-break: break-all;">{{ receipt.access_key }}</dd></div>
+      {% if not receipt.has_original_xml %}
+        <div class="meta-grid-item"><dt>Fonte dos dados</dt><dd>Planilha de NF-e, sem XML original anexado.</dd></div>
+      {% endif %}
     {% else %}
-      <dt>Motivo da entrada sem nota</dt><dd>{{ receipt.reason }}</dd>
+      <div class="meta-grid-item"><dt>Motivo da entrada sem nota</dt><dd>{{ receipt.reason }}</dd></div>
+    {% endif %}
+    {% if receipt.confirmed_at %}
+      <div class="meta-grid-item"><dt>Confirmado em</dt><dd>{{ receipt.confirmed_at|date:"d/m/Y H:i" }}{% if receipt.confirmed_by %} por {{ receipt.confirmed_by }}{% endif %}</dd></div>
     {% endif %}
   </dl>
+
   {% if receipt.confirmed_at %}
-    <p>Confirmado em {{ receipt.confirmed_at|date:"d/m/Y H:i" }}{% if receipt.confirmed_by %} por {{ receipt.confirmed_by }}{% endif %}.</p>
-    <div class="table-scroll">
-      <table>
-        <thead><tr><th>Item de origem</th><th>Quantidade original</th><th>Material do estoque</th>{% if multiple_destinations %}<th>Almoxarifado</th>{% endif %}<th>Quantidade lan&ccedil;ada</th><th>Motivo do ajuste</th></tr></thead>
-        <tbody>
-          {% for item in items %}
+    <section class="card">
+      <h2>Itens confirmados</h2>
+      <div class="table-scroll">
+        <table class="stock-data-table receipt-confirmed-table">
+          <thead>
             <tr>
-              <td>{{ item.number }}. {{ item.description }}</td>
-              <td>{{ item.original_quantity|quantity_for_unit:item.original_unit }} {{ item.original_unit }}</td>
-              <td>{{ item.material }}
-                {% if item.material.item_type %} · {{ item.material.item_type }}{% endif %}
-                {% if item.material.category %} · {{ item.material.category }}{% endif %}
-                {% if item.material.brand %} · {{ item.material.brand }}{% endif %}
-              </td>
-              {% if multiple_destinations %}<td>{{ item.movement.location.name }}</td>{% endif %}
-              <td>{{ item.confirmed_quantity|quantity_for_unit:item.confirmed_unit }} {{ item.confirmed_unit }}</td>
-              <td>
-                {% if item.applied_conversion_id %}Fator cadastrado: {{ item.conversion_factor }}. {% endif %}
-                {% if item.learned_from_id %}
-                  Fator do histórico: {{ item.conversion_factor }}.
-                  <a href="{% if project_id %}{% url 'stock:project_receipt_review' project_id item.learned_from.receipt_id %}{% else %}{% url 'stock:receipt_review' item.learned_from.receipt_id %}{% endif %}">NF-e {{ item.learned_from.receipt.invoice_number }}, item {{ item.learned_from.number }}</a>.
-                {% endif %}
-                {{ item.review_note|default:"-" }}
-              </td>
+              <th>Item de origem</th>
+              <th>Qtd. original</th>
+              <th>Material do estoque</th>
+              {% if multiple_destinations %}<th>Almoxarifado</th>{% endif %}
+              <th>Qtd. lançada</th>
+              <th>Motivo do ajuste</th>
             </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {% for item in items %}
+              <tr>
+                <td><strong>{{ item.number }}.</strong> {{ item.description }}</td>
+                <td>{{ item.original_quantity|quantity_for_unit:item.original_unit }} {{ item.original_unit }}</td>
+                <td>
+                  <strong>{{ item.material }}</strong>
+                  {% if item.material.item_type %} &middot; <span class="muted">{{ item.material.item_type }}</span>{% endif %}
+                  {% if item.material.category %} &middot; <span class="muted">{{ item.material.category }}</span>{% endif %}
+                  {% if item.material.brand %} &middot; <span class="muted">{{ item.material.brand }}</span>{% endif %}
+                </td>
+                {% if multiple_destinations %}<td>{{ item.movement.location.name }}</td>{% endif %}
+                <td>{{ item.confirmed_quantity|quantity_for_unit:item.confirmed_unit }} {{ item.confirmed_unit }}</td>
+                <td>
+                  {% if item.applied_conversion_id %}Fator cadastrado: {{ item.conversion_factor }}. {% endif %}
+                  {% if item.learned_from_id %}
+                    Fator do histórico: {{ item.conversion_factor }}.
+                    <a href="{% if project_id %}{% url 'stock:project_receipt_review' project_id item.learned_from.receipt_id %}{% else %}{% url 'stock:receipt_review' item.learned_from.receipt_id %}{% endif %}">NF-e {{ item.learned_from.receipt.invoice_number }}, item {{ item.learned_from.number }}</a>.
+                  {% endif %}
+                  {{ item.review_note|default:"-" }}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
   {% else %}
     {% if receipt.draft_saved_at %}
-      <p class="muted" data-draft-banner>
+      <div class="excess-alert-box" data-draft-banner style="border-color: var(--warn-border); border-left-color: var(--warn); background: var(--warn-soft); color: var(--warn);">
         <strong>Rascunho salvo</strong> em {{ receipt.draft_saved_at|date:"d/m/Y H:i" }} &mdash; nenhuma movimenta&ccedil;&atilde;o de estoque foi gerada ainda.
-      </p>
+      </div>
     {% endif %}
-    <p>A quantidade identificada no XML aparece como refer&ecirc;ncia no campo &ldquo;Quantidade conferida&rdquo;. Deixe em branco se estiver igual ou preencha apenas em caso de diverg&ecirc;ncia.</p>
+
+    <p class="muted">A quantidade identificada no XML aparece como refer&ecirc;ncia no campo &ldquo;Quantidade conferida&rdquo;. Deixe em branco se estiver igual ou preencha apenas em caso de diverg&ecirc;ncia.</p>
+
     {{ conversions|json_script:"receipt-conversions" }}
     {{ historical_conversions|json_script:"receipt-historical-conversions" }}
     {{ material_units|json_script:"receipt-material-units" }}
     {{ price_history|json_script:"receipt-price-history" }}
+
     <form method="post" data-receipt-catalog="{{ catalog_url }}" data-destination-id="id_destination">
       {% csrf_token %}
-      {{ destination_form.as_p }}
-      <p data-catalog-status role="status"></p>
+      <div class="card django-form-grid">
+        {{ destination_form.as_p }}
+        <p data-catalog-status role="status" class="muted" style="margin: 0;"></p>
+      </div>
+
       {% for form in forms %}
-        <fieldset class="card"
+        <fieldset class="card receipt-item-card"
           data-receipt-item="{{ form.item.pk }}"
           data-source-unit="{{ form.source_unit }}"
           data-source-unit-id="{{ form.source_unit_id }}"
           data-original-quantity="{{ form.item.original_quantity.normalize }}"
           {% if form.item.original_unit_price is not None %}data-original-unit-price="{{ form.item.original_unit_price }}"{% endif %}>
           <legend>Item {{ form.item.number }}: {{ form.item.description }}</legend>
-          <p>{{ form.item.original_quantity|quantity_for_unit:form.item.original_unit }} {{ form.item.original_unit }}
-            {% if form.item.supplier_code %} · C&oacute;digo do fornecedor: {{ form.item.supplier_code }}{% endif %}
-            {% if form.price_comparison %} · Pre&ccedil;o unit. NF-e: <strong>{{ form.price_comparison.raw_unit_formatted }}</strong> / {{ form.item.original_unit }}{% endif %}
-          </p>
+
+          <div class="receipt-item-meta">
+            <span><strong>Qtd. NF-e:</strong> {{ form.item.original_quantity|quantity_for_unit:form.item.original_unit }} {{ form.item.original_unit }}</span>
+            {% if form.item.supplier_code %}
+              <span><strong>C&oacute;d. fornecedor:</strong> <span class="mono">{{ form.item.supplier_code }}</span></span>
+            {% endif %}
+            {% if form.price_comparison %}
+              <span><strong>Pre&ccedil;o unit. NF-e:</strong> {{ form.price_comparison.raw_unit_formatted }} / {{ form.item.original_unit }}</span>
+            {% endif %}
+          </div>
+
           {% if form.item.original_unit_price is not None %}
             <p data-price-comparison aria-live="polite"
-              {% if not form.price_comparison or not form.price_comparison.has_history %}class="muted"{% elif form.price_comparison.direction == "up" %}class="errors"{% endif %}>
+              {% if not form.price_comparison or not form.price_comparison.has_history %}class="muted"{% elif form.price_comparison.direction == "up" %}class="errors"{% elif form.price_comparison.direction == "down" %}class="ok"{% endif %}>
               {% if form.price_comparison and form.price_comparison.has_history %}
                 &Uacute;ltimo pre&ccedil;o pago: <strong>{{ form.price_comparison.last_formatted }}</strong> / {{ form.price_comparison.last_unit_code }}
                 {% if form.price_comparison.last_invoice_number %}(NF-e {{ form.price_comparison.last_invoice_number }}{% if form.price_comparison.last_received_on %} em {{ form.price_comparison.last_received_on }}{% endif %}){% elif form.price_comparison.last_received_on %}({{ form.price_comparison.last_received_on }}){% endif %}
-                · Pre&ccedil;o atual (estoque): <strong>{{ form.price_comparison.current_formatted }}</strong>
-                · Varia&ccedil;&atilde;o: <strong>{{ form.price_comparison.delta_formatted }}</strong>
+                &middot; Pre&ccedil;o atual (estoque): <strong>{{ form.price_comparison.current_formatted }}</strong>
+                &middot; Varia&ccedil;&atilde;o: <strong>{{ form.price_comparison.delta_formatted }}</strong>
               {% elif form.material.value %}
                 Sem hist&oacute;rico anterior de pre&ccedil;o para este material.
               {% endif %}
             </p>
           {% endif %}
+
           {% if form.item_destination %}
-            <div data-receipt-item-destination>{{ form.item_destination.as_field_group }}</div>
+            <div data-receipt-item-destination style="margin-bottom: 0.75rem;">{{ form.item_destination.as_field_group }}</div>
           {% endif %}
           {% include "stock/receiving/material_fields.html" with material_form=form %}
           {{ form.conversion_token }}
           {{ form.conversion_token.errors }}
-          <p data-conversion-description aria-live="polite"{% if not form.conversion %} hidden{% endif %}>
+          <p data-conversion-description aria-live="polite" class="muted"{% if not form.conversion %} hidden{% endif %}>
             {{ form.conversion.description }}
           </p>
-          <div data-quantity-group>{{ form.quantity.as_field_group }}</div>
-          <p>
-            <label>
+          <div data-quantity-group style="margin-top: 0.65rem;">{{ form.quantity.as_field_group }}</div>
+          <p style="margin: 0.65rem 0;">
+            <label style="display: inline-flex; align-items: center; gap: 0.4rem;">
               <input type="checkbox" data-factor-toggle{% if form.factor.value or form.factor.errors %} checked{% endif %}>
               Necessita aplicar fator de convers&atilde;o?
             </label>
@@ -117,7 +169,8 @@
           </div>
         </fieldset>
       {% endfor %}
-      <div class="actions">
+
+      <div class="sticky-actions">
         <button type="submit" name="action" value="save_draft" class="button" formnovalidate>Salvar rascunho</button>
         <button type="submit" name="action" value="confirm" class="button primary">Confirmar e atualizar estoque</button>
       </div>

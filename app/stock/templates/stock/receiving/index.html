@@ -5,85 +5,141 @@
 {% block back_url %}{% if project %}{% url 'stock:project_stock' project.pk %}{% else %}{% url 'stock:reports_home' %}{% endif %}{% endblock %}
 
 {% block content %}
-  <h1>Recebimento de materiais</h1>
-  <div class="actions"><a href="{% if project %}{% url 'stock:project_stock' project.pk %}{% else %}{% url 'stock:reports_home' %}{% endif %}">Voltar ao estoque</a></div>
-
-  <section class="card">
-    <h2>Importar XML da NF-e</h2>
-    <form method="post" enctype="multipart/form-data">
-      {% csrf_token %}
-      {{ invoice.as_p }}
-      <button type="submit" name="action" value="invoice" class="button primary">Ler XML e conferir</button>
-    </form>
-  </section>
-
-  <section class="card">
-    <h2>Registrar entrada sem nota</h2>
-    <p>Para materiais que sa&iacute;ram de outro estoque do Obrasys, use uma transfer&ecirc;ncia.</p>
-    <form method="post" data-receipt-catalog="{{ catalog_url }}" data-destination-id="id_manual-destination">
-      {% csrf_token %}
-      {{ manual.as_p }}
-      <p data-catalog-status role="status"></p>
-      {{ items.management_form }}
-      {{ items.non_form_errors }}
-      <div id="receipt-materials">
-        {% for item in items %}
-          <fieldset>
-            <legend>Material {{ forloop.counter }}</legend>
-            {% include "stock/receiving/material_fields.html" with material_form=item %}
-            {{ item.original_unit.as_field_group }}
-            {{ item.original_quantity.as_field_group }}
-          </fieldset>
-        {% endfor %}
-      </div>
-      <template id="receipt-material-template">
-        <fieldset>
-          <legend></legend>
-          {% with item=items.empty_form %}
-            {% include "stock/receiving/material_fields.html" with material_form=item %}
-            {{ item.original_unit.as_field_group }}
-            {{ item.original_quantity.as_field_group }}
-          {% endwith %}
-        </fieldset>
-      </template>
-      <div class="actions">
-        <button type="button" id="receipt-add-material">Adicionar material</button>
-        <button type="submit" name="action" value="manual" class="button primary">Conferir entrada sem nota</button>
-      </div>
-    </form>
-  </section>
-
-  <section class="card">
-    <h2>Recebimentos recentes</h2>
-    <div class="table-scroll">
-      <table>
-        <thead><tr><th>Recebimento</th><th>Origem</th><th>Destino</th><th>Itens</th><th>Situa&ccedil;&atilde;o</th><th>Downloads</th></tr></thead>
-        <tbody>
-          {% for receipt in receipts %}
-            <tr>
-              <td><a href="{% if project %}{% url 'stock:project_receipt_review' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_review' receipt.pk %}{% endif %}">#{{ receipt.pk }}{% if receipt.invoice_number %} · NF-e {{ receipt.invoice_number }}{% endif %}</a></td>
-              <td>{{ receipt.source }}</td>
-              <td>{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
-              <td>{{ receipt.item_count }}</td>
-              <td>{% if receipt.confirmed_at %}Confirmado{% elif receipt.draft_saved_at %}Rascunho salvo{% else %}A conferir{% endif %}</td>
-              <td>
-                {% if receipt.access_key %}
-                  <a href="{% if project %}{% url 'stock:project_receipt_pdf' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_pdf' receipt.pk %}{% endif %}">PDF</a>
-                  {% if receipt.has_original_xml %}
-                    · <a href="{% if project %}{% url 'stock:project_receipt_xml' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_xml' receipt.pk %}{% endif %}">XML</a>
-                  {% endif %}
-                {% else %}
-                  -
-                {% endif %}
-              </td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="6">Nenhum recebimento registrado.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Recebimento de materiais</h1>
+      <p class="page-subtitle">
+        {% if project %}Obra: <strong>{{ project }}</strong> &middot; {% endif %}
+        Importe XML de NF-e, consulte recebimentos recentes, baixe DANFE PDF ou registre entrada sem nota.
+      </p>
     </div>
-  </section>
+  </div>
+
+  <div class="ui-tabs-container" data-ui-tabs data-tab-storage-key="obrasys.receivingTab.{% if project %}{{ project.pk }}{% else %}global{% endif %}">
+    <div class="ui-tabs" role="tablist" aria-label="Modos de recebimento">
+      <button type="button" class="ui-tab is-active" role="tab" aria-selected="true" aria-controls="tab-receiving-nfe">
+        Importar NF-e e recentes
+        <span class="ui-tab-count">{{ receipts|length }}</span>
+      </button>
+      <button type="button" class="ui-tab" role="tab" aria-selected="false" aria-controls="tab-receiving-manual">
+        Entrada sem nota
+      </button>
+    </div>
+
+    <section id="tab-receiving-nfe" class="ui-tab-panel" role="tabpanel">
+      <section class="card">
+        <h2>Importar XML da NF-e</h2>
+        <form method="post" enctype="multipart/form-data" class="django-form-grid">
+          {% csrf_token %}
+          {{ invoice.as_p }}
+          <div class="actions" style="margin-bottom: 0;">
+            <button type="submit" name="action" value="invoice" class="button primary">Ler XML e conferir</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="section-heading">
+          <h2>Recebimentos recentes</h2>
+          <span class="status-pill status-pill-neutral">{{ receipts|length }} registro(s)</span>
+        </div>
+        <div class="table-scroll">
+          <table class="stock-data-table">
+            <thead>
+              <tr>
+                <th>Recebimento</th>
+                <th>Origem</th>
+                <th>Destino</th>
+                <th class="num">Itens</th>
+                <th>Situa&ccedil;&atilde;o</th>
+                <th>Downloads</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for receipt in receipts %}
+                <tr>
+                  <td>
+                    <a href="{% if project %}{% url 'stock:project_receipt_review' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_review' receipt.pk %}{% endif %}">
+                      <strong>#{{ receipt.pk }}{% if receipt.invoice_number %} &middot; NF-e {{ receipt.invoice_number }}{% endif %}</strong>
+                    </a>
+                  </td>
+                  <td>{{ receipt.source }}</td>
+                  <td>{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
+                  <td class="num">{{ receipt.item_count }}</td>
+                  <td>
+                    {% if receipt.confirmed_at %}
+                      <span class="status-pill status-pill-ok">Confirmado</span>
+                    {% elif receipt.draft_saved_at %}
+                      <span class="status-pill status-pill-warning">Rascunho salvo</span>
+                    {% else %}
+                      <span class="status-pill status-pill-info">A conferir</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if receipt.access_key %}
+                      <div class="row-actions">
+                        <a class="button sm" href="{% if project %}{% url 'stock:project_receipt_pdf' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_pdf' receipt.pk %}{% endif %}">PDF</a>
+                        {% if receipt.has_original_xml %}
+                          <a class="button sm" href="{% if project %}{% url 'stock:project_receipt_xml' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_xml' receipt.pk %}{% endif %}">XML</a>
+                        {% endif %}
+                      </div>
+                    {% else %}
+                      <span class="muted">-</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="6">Nenhum recebimento registrado.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section id="tab-receiving-manual" class="ui-tab-panel" role="tabpanel" hidden>
+      <section class="card">
+        <h2>Registrar entrada sem nota</h2>
+        <p class="muted" style="margin-top: 0;">Para materiais que sa&iacute;ram de outro estoque do Obrasys, use uma transfer&ecirc;ncia.</p>
+        <form method="post" class="django-form-grid" data-receipt-catalog="{{ catalog_url }}" data-destination-id="id_manual-destination">
+          {% csrf_token %}
+          {{ manual.as_p }}
+          <p data-catalog-status role="status" class="muted"></p>
+          {{ items.management_form }}
+          {{ items.non_form_errors }}
+          <div id="receipt-materials">
+            {% for item in items %}
+              <fieldset class="card receipt-item-card">
+                <legend>Material {{ forloop.counter }}</legend>
+                {% include "stock/receiving/material_fields.html" with material_form=item %}
+                <div class="form-grid" style="margin-top: 0.75rem;">
+                  <div class="form-field">{{ item.original_unit.as_field_group }}</div>
+                  <div class="form-field">{{ item.original_quantity.as_field_group }}</div>
+                </div>
+              </fieldset>
+            {% endfor %}
+          </div>
+          <template id="receipt-material-template">
+            <fieldset class="card receipt-item-card">
+              <legend></legend>
+              {% with item=items.empty_form %}
+                {% include "stock/receiving/material_fields.html" with material_form=item %}
+                <div class="form-grid" style="margin-top: 0.75rem;">
+                  <div class="form-field">{{ item.original_unit.as_field_group }}</div>
+                  <div class="form-field">{{ item.original_quantity.as_field_group }}</div>
+                </div>
+              {% endwith %}
+            </fieldset>
+          </template>
+          <div class="actions" style="margin-bottom: 0;">
+            <button type="button" id="receipt-add-material" class="button">+ Adicionar material</button>
+            <button type="submit" name="action" value="manual" class="button primary">Conferir entrada sem nota</button>
+          </div>
+        </form>
+      </section>
+    </section>
+  </div>
+
   <script>
     const addMaterial = document.getElementById("receipt-add-material");
     const totalMaterials = document.getElementById("id_materials-TOTAL_FORMS");
