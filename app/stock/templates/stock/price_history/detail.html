@@ -1,0 +1,108 @@
+{% extends "billing/base.html" %}
+{% load stock_format %}
+
+{% block title %}Hist&oacute;rico de pre&ccedil;os · {{ material.name }}{% endblock %}
+{% block back_url %}{% if project %}{% url 'stock:project_price_history' project.pk %}{% else %}{% url 'stock:report_price_history' %}{% endif %}{% endblock %}
+
+{% block content %}
+  <h1>Hist&oacute;rico de pre&ccedil;os &mdash; {{ material.name }}</h1>
+  <p class="muted">
+    C&oacute;digo: {{ material.code }} · Unidade de estoque: <strong>{{ material.unit.code }}</strong>
+    {% if material.brand %} · Marca: {{ material.brand }}{% endif %}
+    {% if material.category %} · Categoria: {{ material.category }}{% endif %}
+    {% if project %} · Obra: {{ project }}{% endif %}
+  </p>
+
+  <div class="actions">
+    {% if project %}
+      <a href="{% url 'stock:project_price_history' project.pk %}">Voltar ao hist&oacute;rico de pre&ccedil;os</a>
+      <a href="{% url 'stock:project_stock' project.pk %}">Estoque da obra</a>
+    {% else %}
+      <a href="{% url 'stock:report_price_history' %}">Voltar ao hist&oacute;rico de pre&ccedil;os</a>
+      <a href="{% url 'stock:reports_home' %}">Relat&oacute;rios de estoque</a>
+    {% endif %}
+  </div>
+
+  <div class="kpi-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 16px 0;">
+    <div class="card" style="margin: 0;">
+      <div class="muted">Pre&ccedil;o atual ({{ material.unit.code }})</div>
+      <div style="font-size: 1.35rem; font-weight: 700;">{{ history.current_formatted }}</div>
+    </div>
+    <div class="card" style="margin: 0;">
+      <div class="muted">Varia&ccedil;&atilde;o (&uacute;ltima compra)</div>
+      <div style="font-size: 1.35rem; font-weight: 700;{% if history.direction == 'down' %} color: #166534;{% endif %}"{% if history.direction == "up" %} class="errors"{% endif %}>
+        {{ history.delta_formatted }}
+      </div>
+    </div>
+    <div class="card" style="margin: 0;">
+      <div class="muted">Varia&ccedil;&atilde;o acumulada</div>
+      <div style="font-size: 1.35rem; font-weight: 700;{% if history.overall_direction == 'down' %} color: #166534;{% endif %}"{% if history.overall_direction == "up" %} class="errors"{% endif %}>
+        {{ history.overall_delta_formatted }}
+      </div>
+    </div>
+    <div class="card" style="margin: 0;">
+      <div class="muted">Menor / Maior pre&ccedil;o</div>
+      <div style="font-size: 1.1rem; font-weight: 700;">{{ history.min_formatted }} / {{ history.max_formatted }}</div>
+    </div>
+    <div class="card" style="margin: 0;">
+      <div class="muted">Pre&ccedil;o m&eacute;dio</div>
+      <div style="font-size: 1.35rem; font-weight: 700;">{{ history.avg_formatted }}</div>
+    </div>
+    <div class="card" style="margin: 0;">
+      <div class="muted">Compras / Fornecedores</div>
+      <div style="font-size: 1.35rem; font-weight: 700;">{{ history.purchases_count }} / {{ history.suppliers_count }}</div>
+    </div>
+  </div>
+
+  <section class="card">
+    <h2>Linha do tempo de compras</h2>
+    {% if history.entries %}
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Data recebimento</th>
+              <th>Emiss&atilde;o NF-e</th>
+              <th>Fornecedor</th>
+              <th>NF-e</th>
+              <th>Qtd. NF-e</th>
+              <th>Pre&ccedil;o NF-e</th>
+              <th>Qtd. estoque</th>
+              <th>Pre&ccedil;o estoque ({{ material.unit.code }})</th>
+              <th>Varia&ccedil;&atilde;o vs anterior</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for entry in history.entries %}
+              <tr>
+                <td>{{ entry.received_on|date:"d/m/Y" }}</td>
+                <td>{% if entry.issued_on %}{{ entry.issued_on|date:"d/m/Y" }}{% else %}-{% endif %}</td>
+                <td>{{ entry.supplier }}</td>
+                <td>
+                  <a href="{{ entry.review_url }}">
+                    {% if entry.invoice_number %}NF-e {{ entry.invoice_number }}{% else %}#{{ entry.receipt_id }}{% endif %}
+                  </a>
+                </td>
+                <td>{{ entry.original_quantity|quantity_for_unit:entry.original_unit }} {{ entry.original_unit }}</td>
+                <td>{{ entry.original_unit_price_formatted }} / {{ entry.original_unit }}</td>
+                <td>{{ entry.confirmed_quantity|quantity_for_unit:entry.confirmed_unit }} {{ entry.confirmed_unit }}</td>
+                <td><strong>{{ entry.stock_unit_price_formatted }}</strong> / {{ entry.confirmed_unit }}</td>
+                <td>
+                  {% if entry.direction == "up" %}
+                    <strong class="errors">{{ entry.delta_formatted }}</strong>
+                  {% elif entry.direction == "down" %}
+                    <strong style="color: #166534;">{{ entry.delta_formatted }}</strong>
+                  {% else %}
+                    <span class="muted">{{ entry.delta_formatted }}</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">Este material ainda n&atilde;o possui NF-e confirmadas com pre&ccedil;o unit&aacute;rio registrado.</p>
+    {% endif %}
+  </section>
+{% endblock %}

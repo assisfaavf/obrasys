@@ -8,12 +8,14 @@
   <div class="actions">
     <a href="{% url 'stock:reports_home' %}">Resumo</a>
     <a href="{% url 'stock:report_by_location' %}">Saldo por local</a>
+    <a href="{% url 'stock:report_price_history' %}">Hist&oacute;rico de pre&ccedil;os</a>
     <a href="{% url 'stock:report_movements' %}">Extrato</a>
   </div>
 
   {% include "stock/reports/_filters.html" with show_location=True show_material=True show_material_filters=True show_zero_toggle=True %}
 
   {% if report.rows %}
+    <div class="table-scroll">
     <table>
       <thead>
         <tr>
@@ -22,6 +24,9 @@
           <th>Unidade</th>
           <th>Stock location</th>
           <th>Saldo</th>
+          <th>Pre&ccedil;o atual</th>
+          <th>Varia&ccedil;&atilde;o</th>
+          <th>Hist&oacute;rico</th>
         </tr>
       </thead>
       <tbody>
@@ -34,10 +39,24 @@
             <td>
               {% if row.balance_admin_url %}<a href="{{ row.balance_admin_url }}">{{ row.quantity }}</a>{% else %}{{ row.quantity }}{% endif %}
             </td>
+            <td>{{ row.current_price_formatted }}</td>
+            <td>
+              {% if row.price_direction == "up" %}
+                <strong class="errors">{{ row.price_delta_formatted }}</strong>
+              {% elif row.price_direction == "down" %}
+                <strong style="color: #166534;">{{ row.price_delta_formatted }}</strong>
+              {% else %}
+                <span class="muted">{{ row.price_delta_formatted }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if row.price_history_url %}<a href="{{ row.price_history_url }}">Ver pre&ccedil;os</a>{% else %}-{% endif %}
+            </td>
           </tr>
         {% endfor %}
       </tbody>
     </table>
+    </div>
     <p><strong>Total geral filtrado:</strong> {{ report.total_quantity }} {{ report.unit }}</p>
   {% else %}
     <p class="muted">Nenhum saldo encontrado.</p>

@@ -1,8 +1,9 @@
 from django.contrib.auth import get_user_model
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, render
 
-from core.permissions import rbac_required
+from core.permissions import ensure_project_access, rbac_required
 from stock.models import Material, StockLocation, StockMovementType
+from stock.price_history import get_material_price_history, get_price_history_overview
 from stock.stock_reports import (
     get_stock_by_location_report,
     get_stock_by_material_report,
@@ -72,6 +73,48 @@ def stock_movements_report_view(request):
         **_filter_options(include_users=True),
     }
     return render(request, "stock/reports/movements.html", context)
+
+
+@rbac_required("stock.view_stockbalance")
+def stock_price_history_report_view(request):
+    material_name = (request.GET.get("material_name") or "").strip()
+    supplier = (request.GET.get("supplier") or "").strip()
+    overview = get_price_history_overview(
+        project=None,
+        user=request.user,
+        material_name=material_name,
+        supplier=supplier,
+    )
+    return render(
+        request,
+        "stock/price_history/index.html",
+        {
+            "project": None,
+            "overview": overview,
+            "material_name": material_name,
+            "supplier": supplier,
+            "has_filters": bool(material_name or supplier),
+            "clear_url_name": "stock:report_price_history",
+            "back_url_name": "stock:reports_home",
+        },
+    )
+
+
+@rbac_required("stock.view_stockbalance")
+def stock_material_price_history_report_view(request, material_id):
+    material = get_object_or_404(Material.objects.select_related("unit", "project"), pk=material_id)
+    if material.project_id:
+        ensure_project_access(request.user, material.project_id)
+    history = get_material_price_history(material, project_id=None)
+    return render(
+        request,
+        "stock/price_history/detail.html",
+        {
+            "project": None,
+            "material": material,
+            "history": history,
+        },
+    )
 
 
 def _filters(request) -> dict:
