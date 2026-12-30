@@ -8,17 +8,23 @@ from unittest.mock import patch
 from django.test import TestCase
 from openpyxl import Workbook, load_workbook
 
-from billing.models import MeasurementLine, MeasurementLineKind, MeasurementPeriod
+from billing.models import MeasurementLine, MeasurementLineHistory, MeasurementLineKind, MeasurementPeriod
 from billing.services.measurement_calc import finalize_period
 from catalog.models import BudgetItem, Discipline, Unit
-from core.models import Client, Project, ProjectStage
+from core.models import Client, Project, ProjectLocation, ProjectStage
 from exports.models import ExportStatus, ExportType, MeasurementExport
 from exports.services.sienge_export import (
     generate_sienge_master,
     generate_sienge_snapshot,
     get_measurement_sheet_name,
 )
-from exports.services.xlsx_boletim import DEFAULT_DISCIPLINE, generate_xlsx_boletim, group_measurement_data_by_discipline
+from exports.services.xlsx_boletim import (
+    DEFAULT_DISCIPLINE,
+    DETAIL_MODE_BY_LOCATION,
+    DETAIL_MODE_CONSOLIDATED,
+    generate_xlsx_boletim,
+    group_measurement_data_by_discipline,
+)
 
 
 class XlsxBoletimServiceTests(TestCase):
@@ -534,6 +540,226 @@ class XlsxBoletimServiceTests(TestCase):
             self.assertIn("ITENS CONTRATADOS", values)
             self.assertIn("ITENS EXTRAS", values)
             self.assertIn("Assinaturas", values)
+
+    def test_generate_xlsx_boletim_by_location_splits_exact_locations_and_excess(self):
+        loc_202 = ProjectLocation.objects.create(project=self.project, code="202", name="Apto 202")
+        loc_203 = ProjectLocation.objects.create(project=self.project, code="203", name="Apto 203")
+        item = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="8.1",
+            description="Caixa de passagem 4x2",
+            unit=self.unit,
+            qty_contracted=Decimal("100"),
+            pu_material=Decimal("10"),
+            pu_labor=Decimal("5"),
+            discipline=self.discipline_electrical,
+        )
+        period = MeasurementPeriod.objects.create(
+            project=self.project,
+            number=8,
+            ref_month=date(2026, 9, 1),
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 9, 30),
+        )
+        line_202 = MeasurementLine.objects.create(
+            period=period,
+            line_kind=MeasurementLineKind.CONTRACTED,
+            item=item,
+            location=loc_202,
+            qty_period=Decimal("95"),
+            excess_qty=Decimal("5"),
+            excess_justification="Ajuste em campo",
+        )
+        MeasurementLineHistory.objects.create(
+            line=line_202,
+            quantity_added=Decimal("60"),
+            application_date=date(2026, 9, 5),
+            application_reference="banheiro suíte 2",
+        )
+        MeasurementLineHistory.objects.create(
+            line=line_202,
+            quantity_added=Decimal("35"),
+            application_date=date(2026, 9, 6),
+            application_reference="banheiro social",
+        )
+        line_203 = MeasurementLine.objects.create(
+            period=period,
+            line_kind=MeasurementLineKind.CONTRACTED,
+            item=item,
+            location=loc_203,
+            qty_period=Decimal("10"),
+        )
+        MeasurementLineHistory.objects.create(
+            line=line_203,
+            quantity_added=Decimal("10"),
+            application_date=date(2026, 9, 7),
+            application_reference="cozinha",
+        )
+
+        grouped = group_measurement_data_by_discipline(period, detail_mode=DETAIL_MODE_BY_LOCATION)
+        contracted_rows = grouped["ELETRICA"]["contracted"]
+        overflow_rows = grouped["ELETRICA"]["overflow"]
+
+        # 3 linhas distintas (1 por local exato) com quantidades exatas e acumulado crescente
+        self.assertEqual(len(contracted_rows), 3)
+        by_loc = {row[2]: row for row in contracted_rows}
+        self.assertEqual(
+            set(by_loc.keys()),
+            {"banheiro suíte 2 - 202", "banheiro social - 202", "cozinha - 203"},
+        )
+        self.assertEqual(by_loc["banheiro suíte 2 - 202"][6], Decimal("60"))
+        self.assertEqual(by_loc["banheiro social - 202"][6], Decimal("30"))
+        self.assertEqual(by_loc["cozinha - 203"][6], Decimal("10"))
+        self.assertEqual(
+            [row[7] for row in contracted_rows],
+            sorted(row[7] for row in contracted_rows),
+        )
+        self.assertEqual(contracted_rows[-1][7], Decimal("100"))
+
+        # Excedente alocado exatamente no local onde ultrapassou (banheiro social - 202)
+        self.assertEqual(len(overflow_rows), 1)
+        self.assertEqual(overflow_rows[0][0], "8.1")
+        self.assertEqual(overflow_rows[0][2], "banheiro social - 202")
+        self.assertEqual(overflow_rows[0][3], Decimal("5"))
+
+        with tempfile.TemporaryDirectory(prefix="xlsx-by-location-") as tmp_dir:
+            temp_root = Path(tmp_dir)
+            template_path = self._create_template(temp_root / "boletim_template.xlsx")
+            logo_path = self._create_logo(temp_root / "Logo-rem.png")
+            exports_dir = temp_root / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+
+            with patch(
+                "exports.services.xlsx_boletim.get_template_path",
+                side_effect=self._template_side_effect(template_path, logo_path),
+            ), patch(
+                "exports.services.xlsx_boletim.get_exports_dir", return_value=exports_dir
+            ):
+                export_record, output_path = generate_xlsx_boletim(
+                    period.id,
+                    detail_mode=DETAIL_MODE_BY_LOCATION,
+                )
+
+            self.assertEqual(export_record.status, ExportStatus.OK)
+            self.assertTrue(output_path.name.endswith("_por_local.xlsx"))
+            wb = load_workbook(output_path)
+            sheet = wb[wb.sheetnames[0]]
+            all_values = [
+                cell
+                for row in sheet.iter_rows(values_only=True)
+                for cell in row
+                if cell not in (None, "")
+            ]
+            self.assertIn("Local", all_values)
+            self.assertIn("banheiro suíte 2 - 202", all_values)
+            self.assertIn("banheiro social - 202", all_values)
+            self.assertIn("cozinha - 203", all_values)
+
+    def test_generate_xlsx_boletim_consolidated_omits_local_and_sums_item_rows(self):
+        loc_202 = ProjectLocation.objects.create(project=self.project, code="202", name="Apto 202")
+        loc_203 = ProjectLocation.objects.create(project=self.project, code="203", name="Apto 203")
+        item = BudgetItem.objects.create(
+            project=self.project,
+            eap_code="9.1",
+            description="Cabo flexível 2,5mm",
+            unit=self.unit,
+            qty_contracted=Decimal("100"),
+            pu_material=Decimal("10"),
+            pu_labor=Decimal("5"),
+            discipline=self.discipline_electrical,
+        )
+        period = MeasurementPeriod.objects.create(
+            project=self.project,
+            number=9,
+            ref_month=date(2026, 10, 1),
+            start_date=date(2026, 10, 1),
+            end_date=date(2026, 10, 31),
+        )
+        MeasurementLine.objects.create(
+            period=period,
+            line_kind=MeasurementLineKind.CONTRACTED,
+            item=item,
+            location=loc_202,
+            application_reference="banheiro suíte 2",
+            qty_period=Decimal("70"),
+        )
+        MeasurementLine.objects.create(
+            period=period,
+            line_kind=MeasurementLineKind.CONTRACTED,
+            item=item,
+            location=loc_203,
+            application_reference="cozinha",
+            qty_period=Decimal("40"),
+            excess_qty=Decimal("10"),
+            excess_justification="Excedente aprovado",
+        )
+        MeasurementLine.objects.create(
+            period=period,
+            line_kind=MeasurementLineKind.EXTRA,
+            extra_description="Serviço extra consolidado",
+            extra_unit=self.unit,
+            location=loc_202,
+            qty_period=Decimal("2"),
+            extra_pu_material=Decimal("20"),
+            extra_pu_labor=Decimal("10"),
+            justification="Aditivo",
+        )
+
+        grouped = group_measurement_data_by_discipline(period, detail_mode=DETAIL_MODE_CONSOLIDATED)
+        contracted_rows = grouped["ELETRICA"]["contracted"]
+        overflow_rows = grouped["ELETRICA"]["overflow"]
+        extra_rows = grouped[DEFAULT_DISCIPLINE]["extras"]
+
+        # Consolida as duas linhas do mesmo item em apenas 1 linha contratada (70 + 40 - 10 = 100)
+        self.assertEqual(len(contracted_rows), 1)
+        self.assertEqual(contracted_rows[0][0], "9.1")
+        self.assertEqual(contracted_rows[0][5], Decimal("100"))
+        self.assertEqual(contracted_rows[0][6], Decimal("100"))
+        self.assertEqual(len(overflow_rows), 1)
+        self.assertEqual(overflow_rows[0][0], "9.1")
+        self.assertEqual(overflow_rows[0][2], Decimal("10"))
+        self.assertEqual(overflow_rows[0][4], "Excedente aprovado")
+        self.assertEqual(len(extra_rows), 1)
+        self.assertEqual(extra_rows[0][0], "Serviço extra consolidado")
+
+        with tempfile.TemporaryDirectory(prefix="xlsx-consolidated-") as tmp_dir:
+            temp_root = Path(tmp_dir)
+            template_path = self._create_template(temp_root / "boletim_template.xlsx")
+            logo_path = self._create_logo(temp_root / "Logo-rem.png")
+            exports_dir = temp_root / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+
+            with patch(
+                "exports.services.xlsx_boletim.get_template_path",
+                side_effect=self._template_side_effect(template_path, logo_path),
+            ), patch(
+                "exports.services.xlsx_boletim.get_exports_dir", return_value=exports_dir
+            ):
+                export_record, output_path = generate_xlsx_boletim(
+                    period.id,
+                    detail_mode=DETAIL_MODE_CONSOLIDATED,
+                )
+
+            self.assertEqual(export_record.status, ExportStatus.OK)
+            self.assertTrue(output_path.name.endswith("_consolidado.xlsx"))
+            wb = load_workbook(output_path)
+            sheet = wb[wb.sheetnames[0]]
+            all_values = [
+                cell
+                for row in sheet.iter_rows(values_only=True)
+                for cell in row
+                if cell not in (None, "")
+            ]
+            self.assertNotIn("Local", all_values)
+            self.assertNotIn("banheiro suíte 2 - 202", all_values)
+
+            # EAP de Itens Contratados e Itens com Excedente continuam alinhados na coluna B
+            contracted_eap_cols = []
+            for row in sheet.iter_rows(min_row=1, max_row=sheet.max_row, values_only=True):
+                if "9.1" in row:
+                    contracted_eap_cols.append(row.index("9.1"))
+            self.assertEqual(len(contracted_eap_cols), 2)
+            self.assertEqual(contracted_eap_cols[0], contracted_eap_cols[1])
 
 
 class SiengeExportServiceTests(TestCase):

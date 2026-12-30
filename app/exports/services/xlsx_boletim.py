@@ -35,6 +35,10 @@ WORK_END_COL = 12  # L
 TABLE_FONT_SIZE = 9
 XLSX_FONT_NAME = "Arial"
 
+DETAIL_MODE_BY_LOCATION = "by_location"
+DETAIL_MODE_CONSOLIDATED = "consolidated"
+VALID_DETAIL_MODES = {DETAIL_MODE_BY_LOCATION, DETAIL_MODE_CONSOLIDATED}
+
 COMPANY_HEADER_LINES = (
     "RUA CONSELHEIRO RODRIGUES JUNIOR, 359, CENTRO - SOBRAL - CE.",
     "FONE: (88) 988021038 - EMAIL: spateeng@gmail.com",
@@ -104,26 +108,107 @@ def _to_text(value) -> str:
     return text or "-"
 
 
+def _normalize_detail_mode(detail_mode: str | None) -> str:
+    mode = (detail_mode or DETAIL_MODE_BY_LOCATION).strip().lower()
+    if mode not in VALID_DETAIL_MODES:
+        return DETAIL_MODE_BY_LOCATION
+    return mode
+
+
+def _format_exact_location(location, application_reference: str = "") -> str:
+    loc_code = _to_text(getattr(location, "code", None))
+    ref = _to_text(application_reference)
+    if ref != "-" and loc_code != "-":
+        if ref.casefold() == loc_code.casefold():
+            return ref
+        return f"{ref} - {loc_code}"
+    if ref != "-":
+        return ref
+    return loc_code
+
+
+def _split_line_by_exact_location(line) -> list[tuple[str, Decimal]]:
+    line_qty = _to_decimal(line.qty_period)
+    if line_qty <= 0:
+        return []
+
+    default_label = _format_exact_location(line.location, getattr(line, "application_reference", ""))
+    histories_manager = getattr(line, "histories", None)
+    histories = list(histories_manager.all()) if histories_manager is not None else []
+    if not histories:
+        return [(default_label, line_qty)]
+
+    histories.sort(
+        key=lambda h: (
+            getattr(h, "application_date", None) or "",
+            getattr(h, "created_at", None) or "",
+            getattr(h, "id", 0) or 0,
+        )
+    )
+
+    by_key: OrderedDict[str, tuple[str, Decimal]] = OrderedDict()
+    for history in histories:
+        qty = _to_decimal(getattr(history, "quantity_added", None))
+        if qty <= 0:
+            continue
+        ref = (getattr(history, "application_reference", "") or "").strip() or (
+            getattr(line, "application_reference", "") or ""
+        ).strip()
+        label = _format_exact_location(line.location, ref)
+        key = label.casefold()
+        if key in by_key:
+            prev_label, prev_qty = by_key[key]
+            by_key[key] = (prev_label, prev_qty + qty)
+        else:
+            by_key[key] = (label, qty)
+
+    if not by_key:
+        return [(default_label, line_qty)]
+
+    entries = list(by_key.values())
+    history_total = sum((qty for _, qty in entries), Decimal("0"))
+    if history_total == line_qty:
+        return entries
+
+    if history_total < line_qty:
+        diff = line_qty - history_total
+        key = default_label.casefold()
+        if key in by_key:
+            prev_label, prev_qty = by_key[key]
+            by_key[key] = (prev_label, prev_qty + diff)
+        else:
+            by_key[key] = (default_label, diff)
+        return list(by_key.values())
+
+    # Caso o usuario tenha reduzido qty_period apos lancamentos no historico, ajusta mantendo o total exato da linha
+    trimmed: list[tuple[str, Decimal]] = []
+    remaining = line_qty
+    for label, qty in entries:
+        if remaining <= 0:
+            break
+        take = min(qty, remaining)
+        if take > 0:
+            trimmed.append((label, take))
+            remaining -= take
+    return trimmed or [(default_label, line_qty)]
+
+
+def _join_unique_texts(values: list[str]) -> str:
+    seen: set[str] = set()
+    parts: list[str] = []
+    for raw in values:
+        text = (raw or "").strip()
+        if not text or text == "-":
+            continue
+        key = text.casefold()
+        if key not in seen:
+            seen.add(key)
+            parts.append(text)
+    return " | ".join(parts) if parts else "-"
+
+
 def _location_text(line) -> str:
-    location = _to_text(getattr(line.location, "code", None))
-    reference = _to_text(getattr(line, "application_reference", ""))
-    if reference == "-":
-        histories_manager = getattr(line, "histories", None)
-        if histories_manager is not None:
-            refs: list[str] = []
-            seen: set[str] = set()
-            for history in histories_manager.all():
-                ref = (getattr(history, "application_reference", "") or "").strip()
-                if ref and ref not in seen:
-                    seen.add(ref)
-                    refs.append(ref)
-            if refs:
-                reference = ", ".join(refs)
-    if reference == "-":
-        return location
-    if location == "-":
-        return reference
-    return f"{location} | {reference}"
+    return _format_exact_location(line.location, getattr(line, "application_reference", ""))
 
 
 def _format_month(value) -> str:
@@ -291,7 +376,12 @@ def get_discipline_sort_key(discipline) -> tuple:
     return (2, 0, name.casefold())
 
 
-def group_measurement_data_by_discipline(period: MeasurementPeriod) -> OrderedDict:
+def group_measurement_data_by_discipline(
+    period: MeasurementPeriod,
+    *,
+    detail_mode: str = DETAIL_MODE_BY_LOCATION,
+) -> OrderedDict:
+    mode = _normalize_detail_mode(detail_mode)
     lines = list(
         period.lines.select_related("item", "item__unit", "item__discipline", "location", "extra_unit")
         .prefetch_related("histories")
@@ -332,53 +422,173 @@ def group_measurement_data_by_discipline(period: MeasurementPeriod) -> OrderedDi
         [line.item_id for line in contracted_lines if line.item_id],
         period.number - 1,
     )
-    running_effective_by_item: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+
+    if mode == DETAIL_MODE_CONSOLIDATED:
+        consolidated_items: OrderedDict[int, dict] = OrderedDict()
+        for line in contracted_lines:
+            item = line.item
+            if item is None:
+                continue
+            entry = consolidated_items.setdefault(
+                item.id,
+                {
+                    "item": item,
+                    "discipline": _resolve_discipline(line),
+                    "period_qty": Decimal("0"),
+                    "excess_qty": Decimal("0"),
+                    "justifications": [],
+                },
+            )
+            entry["period_qty"] += _to_decimal(line.qty_period)
+            entry["excess_qty"] += max(_to_decimal(line.excess_qty), Decimal("0"))
+            if (line.excess_justification or "").strip():
+                entry["justifications"].append(line.excess_justification)
+
+        for item_id, entry in consolidated_items.items():
+            item = entry["item"]
+            previous = previous_by_item.get(item_id, Decimal("0"))
+            contracted_qty = _to_decimal(item.qty_contracted)
+            period_qty = entry["period_qty"]
+            excess_qty = entry["excess_qty"]
+            contracted_effective_qty = max(period_qty - excess_qty, Decimal("0"))
+            accumulated = previous + contracted_effective_qty
+            percent = (accumulated / contracted_qty) if contracted_qty > 0 else Decimal("0")
+            unit_total = _to_decimal(item.pu_material) + _to_decimal(item.pu_labor)
+
+            if contracted_effective_qty > 0:
+                bucket(entry["discipline"])["contracted"].append(
+                    [
+                        _to_text(item.eap_code),
+                        _to_text(item.description),
+                        _to_text(getattr(item.unit, "code", None)),
+                        contracted_qty,
+                        previous,
+                        contracted_effective_qty,
+                        accumulated,
+                        percent,
+                        contracted_effective_qty * unit_total,
+                    ]
+                )
+
+            if excess_qty > 0:
+                bucket(entry["discipline"])["overflow"].append(
+                    [
+                        _to_text(item.eap_code),
+                        _to_text(item.description),
+                        excess_qty,
+                        excess_qty * unit_total,
+                        _join_unique_texts(entry["justifications"]),
+                    ]
+                )
+
+        extra_lines.sort(key=lambda line: (_to_text(line.extra_description), line.id))
+        for line in extra_lines:
+            qty = _to_decimal(line.qty_period)
+            total = qty * (_to_decimal(line.extra_pu_material) + _to_decimal(line.extra_pu_labor))
+            bucket(_resolve_discipline(line))["extras"].append(
+                [
+                    _to_text(line.extra_description),
+                    _to_text(getattr(line.extra_unit, "code", None)),
+                    qty,
+                    total,
+                    _to_text(line.justification),
+                ]
+            )
+
+        ordered: OrderedDict[str, dict[str, list[list]]] = OrderedDict()
+        for discipline in sorted(grouped, key=lambda name: discipline_sort_keys.get(name, (3, 0, ""))):
+            data = grouped[discipline]
+            data["contracted"].sort(key=lambda row: (row[0], row[1]))
+            data["extras"].sort(key=lambda row: (row[0],))
+            data["overflow"].sort(key=lambda row: (row[0], row[1]))
+            ordered[discipline] = data
+        return ordered
+
+    # Modo DETAIL_MODE_BY_LOCATION: separa por local exato (ex.: "banheiro suite 2 - 202")
+    raw_contracted_slices: list[dict] = []
+    raw_overflow_slices: list[dict] = []
 
     for line in contracted_lines:
         item = line.item
         if item is None:
             continue
-        previous_by_item.setdefault(line.item_id, Decimal("0"))
-        previous = previous_by_item[line.item_id]
-        contracted_qty = _to_decimal(item.qty_contracted)
+        discipline = _resolve_discipline(line)
         period_qty = _to_decimal(line.qty_period)
         excess_qty = max(_to_decimal(line.excess_qty), Decimal("0"))
-        contracted_effective_qty = max(period_qty - excess_qty, Decimal("0"))
-        running_effective_by_item[line.item_id] += contracted_effective_qty
-        accumulated = previous + running_effective_by_item[line.item_id]
-        percent = Decimal("0")
-        if contracted_qty > 0:
-            percent = accumulated / contracted_qty
+        remaining_effective = max(period_qty - excess_qty, Decimal("0"))
+        remaining_excess = excess_qty
         unit_total = _to_decimal(item.pu_material) + _to_decimal(item.pu_labor)
-        total_period = contracted_effective_qty * unit_total
 
-        if contracted_effective_qty > 0:
-            bucket(_resolve_discipline(line))["contracted"].append(
-                [
-                    _to_text(item.eap_code),
-                    _to_text(item.description),
-                    _location_text(line),
-                    _to_text(getattr(item.unit, "code", None)),
-                    contracted_qty,
-                    previous,
-                    contracted_effective_qty,
-                    accumulated,
-                    percent,
-                    total_period,
-                ]
-            )
+        for loc_label, slice_qty in _split_line_by_exact_location(line):
+            slice_effective = min(slice_qty, remaining_effective)
+            remaining_effective -= slice_effective
+            slice_excess = min(slice_qty - slice_effective, remaining_excess)
+            remaining_excess -= slice_excess
 
-        if excess_qty > 0:
-            bucket(_resolve_discipline(line))["overflow"].append(
-                [
-                    _to_text(item.eap_code),
-                    _to_text(item.description),
-                    _location_text(line),
-                    excess_qty,
-                    excess_qty * unit_total,
-                    _to_text(line.excess_justification),
-                ]
-            )
+            if slice_effective > 0:
+                raw_contracted_slices.append(
+                    {
+                        "discipline": discipline,
+                        "item": item,
+                        "eap_code": _to_text(item.eap_code),
+                        "description": _to_text(item.description),
+                        "location": loc_label,
+                        "unit": _to_text(getattr(item.unit, "code", None)),
+                        "contracted_qty": _to_decimal(item.qty_contracted),
+                        "effective_qty": slice_effective,
+                        "unit_total": unit_total,
+                    }
+                )
+            if slice_excess > 0:
+                raw_overflow_slices.append(
+                    {
+                        "discipline": discipline,
+                        "eap_code": _to_text(item.eap_code),
+                        "description": _to_text(item.description),
+                        "location": loc_label,
+                        "excess_qty": slice_excess,
+                        "total": slice_excess * unit_total,
+                        "justification": _to_text(line.excess_justification),
+                    }
+                )
+
+    # Ordena antes de calcular o acumulado crescente para manter progressao consistente na planilha
+    raw_contracted_slices.sort(key=lambda s: (s["eap_code"], s["location"].casefold(), s["description"].casefold()))
+    running_effective_by_item: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+
+    for entry in raw_contracted_slices:
+        item = entry["item"]
+        previous = previous_by_item.get(item.id, Decimal("0"))
+        running_effective_by_item[item.id] += entry["effective_qty"]
+        accumulated = previous + running_effective_by_item[item.id]
+        contracted_qty = entry["contracted_qty"]
+        percent = (accumulated / contracted_qty) if contracted_qty > 0 else Decimal("0")
+        bucket(entry["discipline"])["contracted"].append(
+            [
+                entry["eap_code"],
+                entry["description"],
+                entry["location"],
+                entry["unit"],
+                contracted_qty,
+                previous,
+                entry["effective_qty"],
+                accumulated,
+                percent,
+                entry["effective_qty"] * entry["unit_total"],
+            ]
+        )
+
+    for entry in raw_overflow_slices:
+        bucket(entry["discipline"])["overflow"].append(
+            [
+                entry["eap_code"],
+                entry["description"],
+                entry["location"],
+                entry["excess_qty"],
+                entry["total"],
+                entry["justification"],
+            ]
+        )
 
     extra_lines.sort(
         key=lambda line: (
@@ -388,33 +598,33 @@ def group_measurement_data_by_discipline(period: MeasurementPeriod) -> OrderedDi
         )
     )
     for line in extra_lines:
-        qty = _to_decimal(line.qty_period)
-        total = qty * (_to_decimal(line.extra_pu_material) + _to_decimal(line.extra_pu_labor))
-        bucket(_resolve_discipline(line))["extras"].append(
-            [
-                _to_text(line.extra_description),
-                _to_text(getattr(line.location, "code", None)),
-                _to_text(getattr(line.extra_unit, "code", None)),
-                qty,
-                total,
-                _to_text(line.justification),
-            ]
-        )
+        unit_total = _to_decimal(line.extra_pu_material) + _to_decimal(line.extra_pu_labor)
+        for loc_label, slice_qty in _split_line_by_exact_location(line):
+            bucket(_resolve_discipline(line))["extras"].append(
+                [
+                    _to_text(line.extra_description),
+                    loc_label,
+                    _to_text(getattr(line.extra_unit, "code", None)),
+                    slice_qty,
+                    slice_qty * unit_total,
+                    _to_text(line.justification),
+                ]
+            )
 
     ordered: OrderedDict[str, dict[str, list[list]]] = OrderedDict()
     for discipline in sorted(grouped, key=lambda name: discipline_sort_keys.get(name, (3, 0, ""))):
         data = grouped[discipline]
-        data["contracted"].sort(key=lambda row: (row[0], row[2]))
-        data["extras"].sort(key=lambda row: (row[0], row[1]))
-        data["overflow"].sort(key=lambda row: (row[0], row[2]))
+        data["extras"].sort(key=lambda row: (row[0], row[1].casefold()))
+        data["overflow"].sort(key=lambda row: (row[0], row[2].casefold()))
         ordered[discipline] = data
     return ordered
 
 
-def _build_period_data(period: MeasurementPeriod) -> dict:
-    grouped_by_discipline = group_measurement_data_by_discipline(period)
+def _build_period_data(period: MeasurementPeriod, *, detail_mode: str = DETAIL_MODE_BY_LOCATION) -> dict:
+    grouped_by_discipline = group_measurement_data_by_discipline(period, detail_mode=detail_mode)
     return {
         "disciplines": grouped_by_discipline,
+        "detail_mode": _normalize_detail_mode(detail_mode),
         "has_rows": any(
             section_rows
             for discipline_data in grouped_by_discipline.values()
@@ -587,90 +797,174 @@ def _write_spanned_table(
     return current_row + 1
 
 
-def write_discipline_block(ws: Worksheet, discipline_name: str, grouped_data: dict, start_row: int) -> int:
+def write_discipline_block(
+    ws: Worksheet,
+    discipline_name: str,
+    grouped_data: dict,
+    start_row: int,
+    *,
+    detail_mode: str = DETAIL_MODE_BY_LOCATION,
+) -> int:
+    mode = _normalize_detail_mode(detail_mode)
+    include_location = mode == DETAIL_MODE_BY_LOCATION
     row = _write_block_title(ws, start_row, f"DISCIPLINA: {discipline_name}")
 
     if grouped_data["contracted"]:
         row = _write_block_title(ws, row, "ITENS CONTRATADOS")
-        row = _write_spanned_table(
-            ws,
-            row,
-            headers=[
-                "EAP",
-                "Descrição",
-                "Local",
-                "Und",
-                "Contratado",
-                "Anterior",
-                "Período",
-                "Acumulado",
-                "%",
-                "Total Período",
-            ],
-            col_spans=[
-                (2, 2),   # B: EAP
-                (3, 4),   # C:D: Descricao
-                (5, 5),   # E: Local
-                (6, 6),   # F: Und
-                (7, 7),   # G: Contratado
-                (8, 8),   # H: Anterior
-                (9, 9),   # I: Periodo
-                (10, 10), # J: Acumulado
-                (11, 11), # K: %
-                (12, 12), # L: Total Periodo
-            ],
-            rows=grouped_data["contracted"],
-            left_align_cols={1},
-            wrap_cols={1, 2},
-            number_formats={
-                4: QTY_FORMAT,
-                5: QTY_FORMAT,
-                6: QTY_FORMAT,
-                7: QTY_FORMAT,
-                8: PERCENT_FORMAT,
-                9: CURRENCY_FORMAT,
-            },
-        )
+        if include_location:
+            row = _write_spanned_table(
+                ws,
+                row,
+                headers=[
+                    "EAP",
+                    "Descrição",
+                    "Local",
+                    "Und",
+                    "Contratado",
+                    "Anterior",
+                    "Período",
+                    "Acumulado",
+                    "%",
+                    "Total Período",
+                ],
+                col_spans=[
+                    (2, 2),   # B: EAP
+                    (3, 4),   # C:D: Descricao
+                    (5, 5),   # E: Local
+                    (6, 6),   # F: Und
+                    (7, 7),   # G: Contratado
+                    (8, 8),   # H: Anterior
+                    (9, 9),   # I: Periodo
+                    (10, 10), # J: Acumulado
+                    (11, 11), # K: %
+                    (12, 12), # L: Total Periodo
+                ],
+                rows=grouped_data["contracted"],
+                left_align_cols={1},
+                wrap_cols={1, 2},
+                number_formats={
+                    4: QTY_FORMAT,
+                    5: QTY_FORMAT,
+                    6: QTY_FORMAT,
+                    7: QTY_FORMAT,
+                    8: PERCENT_FORMAT,
+                    9: CURRENCY_FORMAT,
+                },
+            )
+        else:
+            row = _write_spanned_table(
+                ws,
+                row,
+                headers=[
+                    "EAP",
+                    "Descrição",
+                    "Und",
+                    "Contratado",
+                    "Anterior",
+                    "Período",
+                    "Acumulado",
+                    "%",
+                    "Total Período",
+                ],
+                col_spans=[
+                    (2, 2),   # B: EAP
+                    (3, 5),   # C:E: Descricao (absorve a largura de Local)
+                    (6, 6),   # F: Und
+                    (7, 7),   # G: Contratado
+                    (8, 8),   # H: Anterior
+                    (9, 9),   # I: Periodo
+                    (10, 10), # J: Acumulado
+                    (11, 11), # K: %
+                    (12, 12), # L: Total Periodo
+                ],
+                rows=grouped_data["contracted"],
+                left_align_cols={1},
+                wrap_cols={1},
+                number_formats={
+                    3: QTY_FORMAT,
+                    4: QTY_FORMAT,
+                    5: QTY_FORMAT,
+                    6: QTY_FORMAT,
+                    7: PERCENT_FORMAT,
+                    8: CURRENCY_FORMAT,
+                },
+            )
 
     if grouped_data["extras"]:
         row = _write_block_title(ws, row, "ITENS EXTRAS")
-        row = _write_spanned_table(
-            ws,
-            row,
-            headers=["Descrição", "Local", "Und", "Qtd", "Total", "Justificativa"],
-            col_spans=[
-                (2, 4),   # B:D: Descricao
-                (5, 5),   # E: Local (alinhado com Local acima)
-                (6, 6),   # F: Und (alinhado com Und acima)
-                (7, 7),   # G: Qtd
-                (8, 8),   # H: Total
-                (9, 12),  # I:L: Justificativa
-            ],
-            rows=grouped_data["extras"],
-            left_align_cols={0, 5},
-            wrap_cols={0, 1, 5},
-            number_formats={3: QTY_FORMAT, 4: CURRENCY_FORMAT},
-        )
+        if include_location:
+            row = _write_spanned_table(
+                ws,
+                row,
+                headers=["Descrição", "Local", "Und", "Qtd", "Total", "Justificativa"],
+                col_spans=[
+                    (2, 4),   # B:D: Descricao
+                    (5, 5),   # E: Local (alinhado com Local acima)
+                    (6, 6),   # F: Und (alinhado com Und acima)
+                    (7, 7),   # G: Qtd
+                    (8, 8),   # H: Total
+                    (9, 12),  # I:L: Justificativa
+                ],
+                rows=grouped_data["extras"],
+                left_align_cols={0, 5},
+                wrap_cols={0, 1, 5},
+                number_formats={3: QTY_FORMAT, 4: CURRENCY_FORMAT},
+            )
+        else:
+            row = _write_spanned_table(
+                ws,
+                row,
+                headers=["Descrição", "Und", "Qtd", "Total", "Justificativa"],
+                col_spans=[
+                    (2, 5),   # B:E: Descricao
+                    (6, 6),   # F: Und (alinhado com Und acima)
+                    (7, 7),   # G: Qtd
+                    (8, 8),   # H: Total
+                    (9, 12),  # I:L: Justificativa
+                ],
+                rows=grouped_data["extras"],
+                left_align_cols={0, 4},
+                wrap_cols={0, 4},
+                number_formats={2: QTY_FORMAT, 3: CURRENCY_FORMAT},
+            )
 
     if grouped_data["overflow"]:
         row = _write_block_title(ws, row, "ITENS COM EXCEDENTE")
-        row = _write_spanned_table(
-            ws,
-            row,
-            headers=["EAP", "Descrição", "Local", "Excedente", "Total", "Justificativa"],
-            col_spans=[
-                (2, 2),   # B: EAP (alinhado com EAP de Itens Contratados)
-                (3, 4),   # C:D: Descricao (alinhado com Descricao acima)
-                (5, 5),   # E: Local (alinhado com Local acima)
-                (6, 6),   # F: Excedente
-                (7, 7),   # G: Total
-                (8, 12),  # H:L: Justificativa
-            ],
-            rows=grouped_data["overflow"],
-            left_align_cols={1, 5},
-            wrap_cols={1, 2, 5},
-            number_formats={3: QTY_FORMAT, 4: CURRENCY_FORMAT},
-        )
+        if include_location:
+            row = _write_spanned_table(
+                ws,
+                row,
+                headers=["EAP", "Descrição", "Local", "Excedente", "Total", "Justificativa"],
+                col_spans=[
+                    (2, 2),   # B: EAP (alinhado com EAP de Itens Contratados)
+                    (3, 4),   # C:D: Descricao (alinhado com Descricao acima)
+                    (5, 5),   # E: Local (alinhado com Local acima)
+                    (6, 6),   # F: Excedente
+                    (7, 7),   # G: Total
+                    (8, 12),  # H:L: Justificativa
+                ],
+                rows=grouped_data["overflow"],
+                left_align_cols={1, 5},
+                wrap_cols={1, 2, 5},
+                number_formats={3: QTY_FORMAT, 4: CURRENCY_FORMAT},
+            )
+        else:
+            row = _write_spanned_table(
+                ws,
+                row,
+                headers=["EAP", "Descrição", "Excedente", "Total", "Justificativa"],
+                col_spans=[
+                    (2, 2),   # B: EAP (alinhado com EAP de Itens Contratados)
+                    (3, 5),   # C:E: Descricao (alinhado com Descricao acima)
+                    (6, 6),   # F: Excedente
+                    (7, 7),   # G: Total
+                    (8, 12),  # H:L: Justificativa
+                ],
+                rows=grouped_data["overflow"],
+                left_align_cols={1, 4},
+                wrap_cols={1, 4},
+                number_formats={2: QTY_FORMAT, 3: CURRENCY_FORMAT},
+            )
 
     return row + 1
 
@@ -960,14 +1254,21 @@ def _render_sheet(ws: Worksheet, period: MeasurementPeriod, data: dict, context:
 
     row = _render_header(ws, period, context)
 
+    detail_mode = data.get("detail_mode", DETAIL_MODE_BY_LOCATION)
     for discipline_name, discipline_data in data["disciplines"].items():
-        row = write_discipline_block(ws, discipline_name, discipline_data, row)
+        row = write_discipline_block(ws, discipline_name, discipline_data, row, detail_mode=detail_mode)
 
     end_row = _render_summary_and_signatures(ws, row, period, context) - 1
     ws.print_area = f"{get_column_letter(WORK_START_COL)}1:{get_column_letter(WORK_END_COL)}{end_row}"
 
 
-def generate_xlsx_boletim(period_id: int, *, created_by=None):
+def generate_xlsx_boletim(
+    period_id: int,
+    *,
+    detail_mode: str = DETAIL_MODE_BY_LOCATION,
+    created_by=None,
+):
+    mode = _normalize_detail_mode(detail_mode)
     period = (
         MeasurementPeriod.objects.select_related("project", "project__client")
         .prefetch_related(
@@ -982,7 +1283,8 @@ def generate_xlsx_boletim(period_id: int, *, created_by=None):
 
     project_id = period.project_id
     slug_project = slugify(period.project.name) or f"project-{project_id}"
-    filename = f"Boletim_Medicao_{period.number:02d}_{period.ref_month:%Y-%m}_{slug_project}.xlsx"
+    mode_suffix = "consolidado" if mode == DETAIL_MODE_CONSOLIDATED else "por_local"
+    filename = f"Boletim_Medicao_{period.number:02d}_{period.ref_month:%Y-%m}_{slug_project}_{mode_suffix}.xlsx"
 
     exports_dir = get_exports_dir()
     export_dir = exports_dir / str(project_id)
@@ -999,7 +1301,7 @@ def generate_xlsx_boletim(period_id: int, *, created_by=None):
                 "Template do boletim nao encontrado: assets/templates/boletim_template.xlsx."
             ) from exc
 
-        data = _build_period_data(period)
+        data = _build_period_data(period, detail_mode=mode)
         if not data["has_rows"]:
             raise ValidationError("Nao ha linhas contratadas ou extras para gerar o boletim.")
         context = _build_render_context(period)
