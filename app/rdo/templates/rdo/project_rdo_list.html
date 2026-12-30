@@ -38,7 +38,7 @@
               <td>
                 <span class="status-pill status-pill-neutral">{{ daily_log.team_entries_count }} equipe(s)</span>
                 <span class="status-pill status-pill-neutral">{{ daily_log.activity_entries_count }} atividade(s)</span>
-                <span class="status-pill {% if daily_log.occurrences_count %}status-pill-warning{% else %}status-pill-neutral{% endif %}">{{ daily_log.occurrences_count }} ocorr&ecirc;ncia(s)</span>
+                <span class="status-pill {% if daily_log.occurrences_count %}status-pill-warning{% else %}status-pill-neutral{% endif %}">{{ daily_log.occurrences_count }} ocorrência(s)</span>
                 <span class="status-pill status-pill-info">{{ daily_log.material_entries_count }} material(is)</span>
               </td>
               <td><a class="button sm primary" href="{% url 'rdo:daily_log_detail' daily_log.id %}">Abrir</a></td>
