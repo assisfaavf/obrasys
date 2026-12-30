@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django import forms
 from django.core.exceptions import ValidationError
@@ -9,7 +9,14 @@ from catalog.models import Unit
 from stock.material_matching import identification_unit
 from stock.models import Material, StockLocation
 from stock.purchase_import import normalize_description
-from stock.receiving import MAX_XML_BYTES, NEW_MATERIAL_ATTRIBUTES, destination_materials, parse_invoice, resolve_quantity
+from stock.receiving import (
+    MAX_XML_BYTES,
+    NEW_MATERIAL_ATTRIBUTES,
+    compute_item_price_comparison,
+    destination_materials,
+    parse_invoice,
+    resolve_quantity,
+)
 
 
 class MaterialChoiceField(forms.ModelChoiceField):
@@ -124,7 +131,7 @@ class ReceiptMaterialForm(forms.Form):
         if not material:
             if (name or unit or attributes) and not self.can_add_material:
                 raise ValidationError("Voce nao tem permissao para cadastrar materiais.")
-            if not name or not unit:
+            if not getattr(self, "draft_mode", False) and (not name or not unit):
                 raise ValidationError("Selecione um material ou informe a descricao e a unidade do novo cadastro.")
         return cleaned
 
@@ -177,23 +184,48 @@ class ReceiptReviewForm(ReceiptMaterialForm):
 
     def __init__(self, *args, item, suggested_material_id=None, conversions=None, historical_conversions=None,
                  item_destinations=None, item_destination_choices=None, split_destinations=False,
-                 inferred_new_material=None, **kwargs):
-        initial = {"material": suggested_material_id}
-        inferred = inferred_new_material or {}
-        if item.new_material_unit_id and kwargs.get("can_add_material"):
-            initial.update(new_material_name=item.description, new_material_unit=item.new_material_unit_id)
-            initial.update({f"new_material_{key}": value for key, value in item.new_material_attributes.items()})
-        elif not suggested_material_id and kwargs.get("can_add_material") and inferred:
-            if inferred.get("name"):
-                initial["new_material_name"] = inferred["name"]
-            if inferred.get("unit_id"):
-                initial["new_material_unit"] = inferred["unit_id"]
-            if inferred.get("item_type"):
-                initial["new_material_item_type"] = inferred["item_type"]
-            if inferred.get("category"):
-                initial["new_material_category"] = inferred["category"]
-            if inferred.get("brand"):
-                initial["new_material_brand"] = inferred["brand"]
+                 inferred_new_material=None, price_history=None, draft_mode=False, **kwargs):
+        self.draft_mode = bool(draft_mode)
+        has_saved_draft = bool(item.receipt.draft_saved_at)
+        has_item_draft_new_material = bool(
+            item.draft_new_material_name or item.new_material_unit_id or item.new_material_attributes
+        )
+        initial = {}
+        if has_saved_draft:
+            initial["material"] = item.material_id
+            if item.draft_destination_id:
+                initial["item_destination"] = item.draft_destination_id
+            if item.draft_quantity is not None:
+                initial["quantity"] = item.draft_quantity
+            if item.draft_factor is not None:
+                initial["factor"] = item.draft_factor
+            if item.draft_reason:
+                initial["reason"] = item.draft_reason
+            if item.draft_conversion_token:
+                initial["conversion_token"] = item.draft_conversion_token
+            if has_item_draft_new_material and kwargs.get("can_add_material"):
+                if item.draft_new_material_name:
+                    initial["new_material_name"] = item.draft_new_material_name
+                if item.new_material_unit_id:
+                    initial["new_material_unit"] = item.new_material_unit_id
+                initial.update({f"new_material_{key}": value for key, value in item.new_material_attributes.items()})
+        else:
+            initial["material"] = suggested_material_id
+            inferred = inferred_new_material or {}
+            if item.new_material_unit_id and kwargs.get("can_add_material"):
+                initial.update(new_material_name=item.description, new_material_unit=item.new_material_unit_id)
+                initial.update({f"new_material_{key}": value for key, value in item.new_material_attributes.items()})
+            elif not suggested_material_id and kwargs.get("can_add_material") and inferred:
+                if inferred.get("name"):
+                    initial["new_material_name"] = inferred["name"]
+                if inferred.get("unit_id"):
+                    initial["new_material_unit"] = inferred["unit_id"]
+                if inferred.get("item_type"):
+                    initial["new_material_item_type"] = inferred["item_type"]
+                if inferred.get("category"):
+                    initial["new_material_category"] = inferred["category"]
+                if inferred.get("brand"):
+                    initial["new_material_brand"] = inferred["brand"]
         super().__init__(
             *args, prefix=f"item-{item.pk}", initial=initial, **kwargs,
         )
@@ -214,12 +246,30 @@ class ReceiptReviewForm(ReceiptMaterialForm):
         self.conversion = (conversions or {}).get(str(selected), {}).get(self.source_unit)
         if not self.conversion:
             self.conversion = (historical_conversions or {}).get(str(selected))
-        if self.conversion and self.conversion["token"]:
+        if self.conversion and self.conversion["token"] and not initial.get("conversion_token"):
             self.initial["conversion_token"] = self.conversion["token"]
+
+        def _parse_decimal(raw):
+            if raw in (None, ""):
+                return None
+            try:
+                return Decimal(str(raw).strip().replace(",", "."))
+            except InvalidOperation:
+                return None
+
+        conv_factor = _parse_decimal((self.conversion or {}).get("factor"))
+        self.price_comparison = compute_item_price_comparison(
+            item,
+            material_id=selected,
+            last_prices=price_history,
+            quantity=_parse_decimal(self["quantity"].value()),
+            factor=_parse_decimal(self["factor"].value()),
+            conversion_factor=conv_factor,
+        )
 
     def clean(self):
         cleaned = super().clean()
-        if not self.errors:
+        if not self.errors and not self.draft_mode:
             material = cleaned["material"] or Material(unit=cleaned["new_material_unit"])
             resolve_quantity(
                 self.item, material, cleaned["quantity"], cleaned["factor"], cleaned["reason"],

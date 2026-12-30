@@ -831,3 +831,145 @@ class StockReceivingTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(self.upload().status_code, 403)
         self.assertFalse(StockReceipt.objects.exists())
+
+    def test_save_partial_draft_preserves_selections_without_moving_stock_and_confirms_later(self):
+        secondary = StockLocation.objects.create(
+            code="PAL-2", name="Palatium Secundario", location_type="PROJECT", project=self.palatium.project,
+        )
+        project_url = reverse("stock:project_receipts", args=[self.palatium.project_id])
+        uploaded = self.client.post(project_url, {
+            "action": "invoice",
+            "invoice-destination": self.palatium.pk,
+            "invoice-received_on": "2026-07-20",
+            "invoice-xml": SimpleUploadedFile("nota.xml", invoice_xml()),
+        })
+        self.assertEqual(uploaded.status_code, 302)
+        receipt = StockReceipt.objects.get(access_key=KEY)
+        first, second = receipt.items.all()
+        review_url = uploaded.url
+
+        # Salva rascunho parcial: item 1 com fator/motivo/almoxarifado diferente; item 2 com rascunho de novo material incompleto
+        draft_post = self.client.post(review_url, {
+            "action": "save_draft",
+            "destination": self.palatium.pk,
+            "split_destinations": "on",
+            f"item-{first.pk}-material": self.pal_tube.pk,
+            f"item-{first.pk}-item_destination": secondary.pk,
+            f"item-{first.pk}-factor": "6",
+            f"item-{first.pk}-reason": "Vara de 6 m (rascunho)",
+            f"item-{second.pk}-material": "",
+            f"item-{second.pk}-new_material_name": "Joelho Rascunho",
+            f"item-{second.pk}-new_material_unit": "",
+            f"item-{second.pk}-new_material_brand": "Tigre",
+        })
+        self.assertRedirects(draft_post, review_url)
+
+        # Nenhuma movimentacao, saldo ou material novo criado ainda
+        receipt.refresh_from_db()
+        self.assertIsNone(receipt.confirmed_at)
+        self.assertIsNotNone(receipt.draft_saved_at)
+        self.assertTrue(receipt.draft_split_destinations)
+        self.assertFalse(StockMovement.objects.exists())
+        self.assertFalse(StockBalance.objects.exists())
+        self.assertFalse(Material.objects.filter(name="Joelho Rascunho").exists())
+
+        # Lista de recebimentos indica "Rascunho salvo"
+        index_resp = self.client.get(project_url)
+        self.assertContains(index_resp, "Rascunho salvo")
+
+        # Ao reabrir a tela, todas as selecoes do rascunho sao restauradas
+        reloaded = self.client.get(review_url)
+        self.assertContains(reloaded, "Rascunho salvo")
+        self.assertContains(reloaded, "Vara de 6 m (rascunho)")
+        self.assertContains(reloaded, "Joelho Rascunho")
+        self.assertContains(reloaded, "Tigre")
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.draft_destination_id, secondary.pk)
+        self.assertEqual(first.draft_factor, Decimal("6"))
+        self.assertEqual(second.draft_new_material_name, "Joelho Rascunho")
+        self.assertEqual(second.new_material_attributes, {"brand": "Tigre"})
+
+        # Agora completa o item 2 e confirma definitivamente
+        confirm_post = self.client.post(review_url, {
+            "action": "confirm",
+            "destination": self.palatium.pk,
+            "split_destinations": "on",
+            f"item-{first.pk}-material": self.pal_tube.pk,
+            f"item-{first.pk}-item_destination": secondary.pk,
+            f"item-{first.pk}-factor": "6",
+            f"item-{first.pk}-reason": "Vara de 6 m (rascunho)",
+            f"item-{second.pk}-material": "",
+            f"item-{second.pk}-new_material_name": "Joelho Rascunho",
+            f"item-{second.pk}-new_material_unit": self.elbow.unit_id,
+            f"item-{second.pk}-new_material_brand": "Tigre",
+        })
+        self.assertRedirects(confirm_post, review_url)
+        receipt.refresh_from_db()
+        self.assertIsNotNone(receipt.confirmed_at)
+        self.assertEqual(StockMovement.objects.count(), 2)
+        self.assertEqual(
+            StockBalance.objects.get(material=self.pal_tube, location=secondary).quantity,
+            Decimal("12"),
+        )
+        created_mat = Material.objects.get(name="Joelho Rascunho", project=self.palatium.project)
+        self.assertEqual(
+            StockBalance.objects.get(material=created_mat, location=self.palatium).quantity,
+            Decimal("4"),
+        )
+
+    def test_nfe_review_displays_last_unit_price_and_percentage_delta(self):
+        def priced_xml(key, n_nf, tube_price, elbow_price):
+            return (
+                '<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">'
+                f'<NFe><infNFe Id="NFe{key}"><ide><mod>55</mod><tpAmb>1</tpAmb>'
+                f"<nNF>{n_nf}</nNF><dhEmi>2026-07-20T08:00:00-03:00</dhEmi></ide>"
+                "<emit><CNPJ>12345678000199</CNPJ><xNome>Fornecedor Preco</xNome></emit>"
+                '<det nItem="1"><prod><cProd>FORN-01</cProd><xProd>Tubo Teste</xProd>'
+                f"<uCom>VR</uCom><qCom>2.0000</qCom><vUnCom>{tube_price}</vUnCom></prod></det>"
+                '<det nItem="2"><prod><cProd>FORN-02</cProd><xProd>Joelho Teste</xProd>'
+                f"<uCom>UN</uCom><qCom>4.0000</qCom><vUnCom>{elbow_price}</vUnCom></prod></det>"
+                f"</infNFe></NFe><protNFe><infProt><chNFe>{key}</chNFe><tpAmb>1</tpAmb>"
+                "<cStat>100</cStat></infProt></protNFe></nfeProc>"
+            ).encode()
+
+        # NF-e 1: Tubo 60,00 / VR (fator 6 => 10,00 / M); Joelho 5,00 / UN
+        key_1 = "8" * 44
+        up_1 = self.upload(priced_xml(key_1, "501", "60.0000", "5.0000"))
+        receipt_1 = StockReceipt.objects.get(access_key=key_1)
+        self.assertRedirects(self.client.post(up_1.url, self.review_data(receipt_1)), up_1.url)
+
+        # NF-e 2: Tubo 75,00 / VR (com historico/fator 6 => 12,50 / M => +25,00%); Joelho 4,00 / UN (-20,00%)
+        key_2 = "9" * 44
+        up_2 = self.upload(priced_xml(key_2, "502", "75.0000", "4.0000"))
+        receipt_2 = StockReceipt.objects.get(access_key=key_2)
+        item_1, item_2 = receipt_2.items.all()
+        self.assertEqual(item_1.original_unit_price, Decimal("75.0000"))
+        self.assertEqual(item_2.original_unit_price, Decimal("4.0000"))
+
+        # Salva rascunho com fator 6 no item 1 para conferir comparacao ja na unidade de estoque (M)
+        self.client.post(up_2.url, {
+            "action": "save_draft",
+            "destination": self.location.pk,
+            f"item-{item_1.pk}-material": self.tube.pk,
+            f"item-{item_1.pk}-factor": "6",
+            f"item-{item_1.pk}-reason": "Vara de 6 m",
+            f"item-{item_2.pk}-material": self.elbow.pk,
+        })
+
+        review = self.client.get(up_2.url)
+        self.assertEqual(review.status_code, 200)
+        self.assertContains(review, "R$ 10,00")
+        self.assertContains(review, "+25,00%")
+        self.assertContains(review, "R$ 5,00")
+        self.assertContains(review, "-20,00%")
+        self.assertContains(review, "NF-e 501")
+
+        # Catalog endpoint tambem expoe price_history para atualizacao dinamica no front-end
+        catalog_resp = self.client.get(
+            reverse("stock:receipt_review_catalog", args=[receipt_2.pk, self.location.pk]),
+        )
+        self.assertEqual(catalog_resp.status_code, 200)
+        payload = catalog_resp.json()
+        self.assertEqual(payload["price_history"][str(self.tube.pk)]["unit_price"], "10.0000")
+        self.assertEqual(payload["price_history"][str(self.elbow.pk)]["unit_price"], "5.0000")

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
@@ -16,6 +18,8 @@ class StockReceipt(models.Model):
     received_on = models.DateField()
     original_xml = models.BinaryField(null=True)
     destination = models.ForeignKey("stock.StockLocation", on_delete=models.PROTECT)
+    draft_split_destinations = models.BooleanField(default=False)
+    draft_saved_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+",
     )
@@ -46,9 +50,18 @@ class StockReceiptItem(models.Model):
     match_description_key = models.CharField(max_length=64, blank=True, editable=False, db_index=True)
     original_unit = models.CharField(max_length=40)
     original_quantity = models.DecimalField(max_digits=19, decimal_places=4)
+    original_unit_price = models.DecimalField(max_digits=19, decimal_places=4, null=True, blank=True)
     material = models.ForeignKey("stock.Material", on_delete=models.PROTECT, null=True)
     new_material_unit = models.ForeignKey("catalog.Unit", on_delete=models.PROTECT, null=True, blank=True)
     new_material_attributes = models.JSONField(default=dict, blank=True)
+    draft_destination = models.ForeignKey(
+        "stock.StockLocation", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+    )
+    draft_new_material_name = models.CharField(max_length=255, blank=True)
+    draft_conversion_token = models.CharField(max_length=80, blank=True)
+    draft_quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+    draft_factor = models.DecimalField(max_digits=16, decimal_places=8, null=True, blank=True)
+    draft_reason = models.CharField(max_length=255, blank=True)
     confirmed_quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True)
     confirmed_unit = models.CharField(max_length=40, blank=True)
     conversion_factor = models.DecimalField(max_digits=16, decimal_places=8, null=True)
@@ -62,6 +75,16 @@ class StockReceiptItem(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["receipt", "number"], name="stock_receipt_item_number_unique"),
         ]
+
+    @property
+    def effective_stock_unit_price(self):
+        if self.original_unit_price is None:
+            return None
+        if self.confirmed_quantity and self.confirmed_quantity > 0:
+            return (
+                (self.original_quantity * self.original_unit_price) / self.confirmed_quantity
+            ).quantize(Decimal("0.0001"))
+        return self.original_unit_price
 
     def save(self, *args, **kwargs):
         from stock.material_matching import description_key

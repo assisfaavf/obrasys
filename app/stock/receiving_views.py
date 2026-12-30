@@ -22,6 +22,8 @@ from stock.receiving import (
     create_receipt,
     destination_materials,
     infer_new_material_suggestions,
+    latest_material_prices,
+    save_receipt_draft,
     suggest_materials_for_items,
 )
 from stock.receiving_forms import (
@@ -140,6 +142,7 @@ def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=No
     suggestions = {}
     conversions = {}
     historical_conversions = {}
+    price_history = {}
     if receipt_id is not None:
         receipt = get_object_or_404(receipts, pk=receipt_id)
         items = list(receipt.items.all())
@@ -147,12 +150,14 @@ def receipt_catalog_view(request, destination_id, receipt_id=None, project_id=No
         if receipt.access_key:
             conversions = conversion_choices(materials)
             historical_conversions = historical_choices(receipt, items, materials)
+            price_history = latest_material_prices(materials, exclude_receipt_id=receipt.pk)
     return JsonResponse({
         "materials": [{"id": material.pk, "label": label(material)} for material in materials],
         "material_units": {str(material.pk): identification_unit(material.unit.code) for material in materials},
         "suggestions": suggestions,
         "conversions": conversions,
         "historical_conversions": historical_conversions,
+        "price_history": price_history,
     })
 
 
@@ -175,20 +180,30 @@ def receipt_review_view(request, receipt_id, project_id=None):
     conversions = {}
     historical_conversions = {}
     material_units = {}
+    price_history = {}
     destination_form = None
     if not receipt.confirmed_at:
         data = request.POST if request.method == "POST" else None
+        action = (request.POST.get("action") or "confirm").strip() if request.method == "POST" else ""
+        is_draft_save = request.method == "POST" and action == "save_draft"
         allow_split = bool(project_id is not None and receipt.access_key)
+        destination_initial = {"destination": receipt.destination_id}
+        if allow_split:
+            destination_initial["split_destinations"] = bool(receipt.draft_split_destinations)
         destination_form = ReceiptReviewDestinationForm(
-            data, initial={"destination": receipt.destination_id}, allow_split=allow_split,
+            data, initial=destination_initial, allow_split=allow_split,
         )
         if project_id is not None:
             destination_form.fields["destination"].queryset = destination_form.fields["destination"].queryset.filter(project_id=project_id)
         item_destinations = destination_form.fields["destination"].queryset if allow_split else None
         destination = receipt.destination if receipt.destination.is_active else None
         destination_valid = destination_form.is_bound and destination_form.is_valid()
-        split_destinations = destination_form.is_bound and destination_form.cleaned_data.get("split_destinations", False)
-        if destination_form.is_bound:
+        split_destinations = (
+            destination_form.cleaned_data.get("split_destinations", False)
+            if destination_form.is_bound and destination_valid
+            else bool(allow_split and receipt.draft_split_destinations)
+        )
+        if destination_form.is_bound and destination_valid:
             destination = destination_form.cleaned_data.get("destination")
         material_queryset = destination_materials(destination).select_related("unit").order_by("name", "pk")
         eligible_materials = list(material_queryset)
@@ -215,7 +230,8 @@ def receipt_review_view(request, receipt_id, project_id=None):
         if receipt.access_key:
             conversions = conversion_choices(eligible_materials)
             historical_conversions = historical_choices(receipt, items, eligible_materials)
-        if data is None and destination is not None:
+            price_history = latest_material_prices(eligible_materials, exclude_receipt_id=receipt.pk)
+        if data is None and destination is not None and not receipt.draft_saved_at:
             suggestions = _suggested_ids(
                 receipt,
                 items,
@@ -239,19 +255,39 @@ def receipt_review_view(request, receipt_id, project_id=None):
                 item_destination_choices=item_destination_choices,
                 split_destinations=split_destinations,
                 inferred_new_material=inferred_new_materials.get(item.pk),
+                price_history=price_history,
+                draft_mode=is_draft_save,
                 can_add_material=can_add_material,
             ))
         if request.method == "POST" and all([form.is_valid() for form in forms]) and destination_valid:
-            try:
-                confirm_receipt(
-                    receipt.pk, {form.item.pk: form.cleaned_data for form in forms}, request.user,
-                    destination_id=destination_form.cleaned_data["destination"].pk,
-                )
-            except ValidationError as exc:
-                messages.error(request, " ".join(exc.messages))
+            if is_draft_save:
+                try:
+                    save_receipt_draft(
+                        receipt.pk,
+                        {form.item.pk: form.cleaned_data for form in forms},
+                        request.user,
+                        destination_id=destination_form.cleaned_data["destination"].pk,
+                        split_destinations=split_destinations,
+                    )
+                except ValidationError as exc:
+                    messages.error(request, " ".join(exc.messages))
+                else:
+                    messages.success(
+                        request,
+                        "Rascunho da conferência salvo. Nenhuma movimentação de estoque foi gerada.",
+                    )
+                    return redirect(stock_url(project_id, "receipt_review", receipt.pk))
             else:
-                messages.success(request, "Recebimento confirmado. Saldos atualizados.")
-                return redirect(stock_url(project_id, "receipt_review", receipt.pk))
+                try:
+                    confirm_receipt(
+                        receipt.pk, {form.item.pk: form.cleaned_data for form in forms}, request.user,
+                        destination_id=destination_form.cleaned_data["destination"].pk,
+                    )
+                except ValidationError as exc:
+                    messages.error(request, " ".join(exc.messages))
+                else:
+                    messages.success(request, "Recebimento confirmado. Saldos atualizados.")
+                    return redirect(stock_url(project_id, "receipt_review", receipt.pk))
     elif request.method == "POST":
         messages.info(request, "Recebimento ja confirmado.")
         return redirect(stock_url(project_id, "receipt_review", receipt.pk))
@@ -261,6 +297,7 @@ def receipt_review_view(request, receipt_id, project_id=None):
         "conversions": conversions,
         "historical_conversions": historical_conversions,
         "material_units": material_units,
+        "price_history": price_history,
         "project_id": project_id,
         "receipts_url": stock_url(project_id, "receipts"),
         "xml_url": stock_url(project_id, "receipt_xml", receipt.pk),

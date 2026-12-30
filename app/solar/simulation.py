@@ -7,7 +7,15 @@ from decimal import Decimal, ROUND_HALF_UP
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
-TRANSITION = {2026: Decimal("0.60"), 2027: Decimal("0.75"), 2028: Decimal("0.90")}
+TRANSITION = {
+    2023: Decimal("0.15"),
+    2024: Decimal("0.30"),
+    2025: Decimal("0.45"),
+    2026: Decimal("0.60"),
+    2027: Decimal("0.75"),
+    2028: Decimal("0.90"),
+}
+FIRST_TRANSITION_YEAR = min(TRANSITION)
 FUTURE_FACTOR = TRANSITION[2028]
 # Referência Enel CE (Despacho ANEEL 3.324/2026, tabelas 2 e 4).
 # B1: R$ 0,70175/kWh, arredondado com acréscimo indicativo de 30% para tributos.
@@ -57,6 +65,12 @@ def projected_generation(annual, irradiation, year):
     return tuple(annual * weight / total_weight for weight in weights)
 
 
+def transition_factor(year: int) -> Decimal:
+    if year < FIRST_TRANSITION_YEAR:
+        return ZERO
+    return TRANSITION.get(year, FUTURE_FACTOR)
+
+
 def bill(unit, month, demand, allocation, credits, index):
     while credits and credits[0][0] <= index:
         credits.popleft()
@@ -64,7 +78,7 @@ def bill(unit, month, demand, allocation, credits, index):
         credits.append((index + 60, allocation))
 
     minimum = ENERGY_TARIFF * MINIMUM_KWH
-    compensation_charge = FIO_B * TRANSITION.get(month.year, FUTURE_FACTOR)
+    compensation_charge = FIO_B * transition_factor(month.year)
     discount_per_kwh = ENERGY_TARIFF - compensation_charge
     limit = min(demand, max(ZERO, (demand * ENERGY_TARIFF - minimum) / discount_per_kwh))
     compensated = ZERO
@@ -109,7 +123,12 @@ def simulate(*, power, investment, start, generator, recipients):
         direct = min(generated, local_load * DIRECT_CONSUMPTION_SHARE)
         injected = generated - direct
         imported = local_load - direct
-        own = min(injected, imported) if recipients else injected
+        if recipients:
+            # Quando o consumo importado da geradora fica no minimo faturavel (<= 50 kWh),
+            # a fatura nao compensa creditos; toda a energia injetada segue para as beneficiarias.
+            own = ZERO if imported <= MINIMUM_KWH else min(injected, imported)
+        else:
+            own = injected
         surplus = injected - own
         month_units = [bill(generator, month, imported, own, credits[0], index)]
         for pos, unit in enumerate(recipients, 1):

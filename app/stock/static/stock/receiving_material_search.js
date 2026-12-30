@@ -132,7 +132,72 @@
     }
   }
 
-  function showConversion(picker, conversions, historical, materialUnits) {
+  const brlFormatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
+  function updatePriceComparison(row, conversions, historical, priceHistory) {
+    if (!row || !row.dataset.receiptItem) return;
+    const target = row.querySelector("[data-price-comparison]");
+    if (!target) return;
+    const rawUnitPrice = parseDecimalValue(row.dataset.originalUnitPrice);
+    const origQty = parseDecimalValue(row.dataset.originalQuantity);
+    if (!Number.isFinite(rawUnitPrice) || !Number.isFinite(origQty) || origQty <= 0) return;
+
+    const select = row.querySelector("[data-material-picker] select");
+    const materialId = select ? select.value : "";
+    if (!materialId) {
+      target.textContent = "";
+      target.className = "muted";
+      return;
+    }
+
+    const last = (priceHistory || {})[materialId];
+    if (!last || !(Number(last.unit_price) > 0)) {
+      target.textContent = "Sem histórico anterior de preço para este material.";
+      target.className = "muted";
+      return;
+    }
+
+    const qtyInput = row.querySelector("input[name$='-quantity']");
+    const factorToggle = row.querySelector("[data-factor-toggle]");
+    const factorInput = row.querySelector("input[name$='-factor']");
+    const typedQty = qtyInput ? parseDecimalValue(qtyInput.value) : NaN;
+    const typedFactor = (factorToggle && factorToggle.checked && factorInput) ? parseDecimalValue(factorInput.value) : NaN;
+    const rule = (conversions || {})[materialId]?.[row.dataset.sourceUnit]
+      ?? (historical || {})[row.dataset.receiptItem]?.[materialId];
+    const ruleFactor = rule && rule.factor ? parseDecimalValue(rule.factor) : NaN;
+
+    let effectiveQty = origQty;
+    if (Number.isFinite(typedQty) && typedQty > 0) {
+      effectiveQty = typedQty;
+    } else if (Number.isFinite(typedFactor) && typedFactor > 0) {
+      effectiveQty = origQty * typedFactor;
+    } else if (Number.isFinite(ruleFactor) && ruleFactor > 0) {
+      effectiveQty = origQty * ruleFactor;
+    }
+
+    const currentPrice = (origQty * rawUnitPrice) / effectiveQty;
+    const lastPrice = Number(last.unit_price);
+    const deltaPct = ((currentPrice - lastPrice) / lastPrice) * 100;
+    const sign = deltaPct > 0.005 ? "+" : "";
+    const deltaText = sign + deltaPct.toFixed(2).replace(".", ",") + "%";
+    const refParts = [];
+    if (last.invoice_number) refParts.push("NF-e " + last.invoice_number);
+    if (last.received_on) refParts.push(last.invoice_number ? "em " + last.received_on : last.received_on);
+    const refSuffix = refParts.length ? " (" + refParts.join(" ") + ")" : "";
+
+    target.textContent = "";
+    target.className = deltaPct > 0.005 ? "errors" : (deltaPct < -0.005 ? "" : "muted");
+    target.append(
+      document.createTextNode("Último preço pago: "),
+      Object.assign(document.createElement("strong"), { textContent: last.formatted_price }),
+      document.createTextNode(" / " + (last.unit_code || "") + refSuffix + " · Preço atual (estoque): "),
+      Object.assign(document.createElement("strong"), { textContent: brlFormatter.format(currentPrice) }),
+      document.createTextNode(" · Variação: "),
+      Object.assign(document.createElement("strong"), { textContent: deltaText }),
+    );
+  }
+
+  function showConversion(picker, conversions, historical, materialUnits, priceHistory) {
     const row = picker.closest("fieldset");
     const token = row.querySelector("[data-conversion-token]");
     if (!token) return;
@@ -143,9 +208,10 @@
     description.textContent = rule?.description ?? "";
     description.hidden = !rule;
     syncAdjustmentFields(row, materialUnits);
+    updatePriceComparison(row, conversions, historical, priceHistory);
   }
 
-  const emptyCatalog = { materials: [], material_units: {}, suggestions: {}, conversions: {}, historical_conversions: {} };
+  const emptyCatalog = { materials: [], material_units: {}, suggestions: {}, conversions: {}, historical_conversions: {}, price_history: {} };
 
   for (const form of document.querySelectorAll("[data-receipt-catalog]")) {
     const destination = document.getElementById(form.dataset.destinationId);
@@ -153,28 +219,34 @@
     const renderedConversions = document.getElementById("receipt-conversions");
     const renderedHistory = document.getElementById("receipt-historical-conversions");
     const renderedUnits = document.getElementById("receipt-material-units");
+    const renderedPrices = document.getElementById("receipt-price-history");
     let conversions = renderedConversions ? JSON.parse(renderedConversions.textContent) : {};
     let historical = renderedHistory ? JSON.parse(renderedHistory.textContent) : {};
     let materialUnits = renderedUnits ? JSON.parse(renderedUnits.textContent) : {};
+    let priceHistory = renderedPrices ? JSON.parse(renderedPrices.textContent) : {};
     let catalog = destination.value ? null : emptyCatalog;
     let requestNumber = 0;
 
     for (const picker of form.querySelectorAll("[data-material-picker]")) {
-      showConversion(picker, conversions, historical, materialUnits);
+      showConversion(picker, conversions, historical, materialUnits, priceHistory);
     }
     for (const row of form.querySelectorAll("fieldset[data-receipt-item]")) {
       syncAdjustmentFields(row, materialUnits);
     }
     form.addEventListener("change", (event) => {
       if (event.target.matches("[data-material-picker] select")) {
-        showConversion(event.target.closest("[data-material-picker]"), conversions, historical, materialUnits);
+        showConversion(event.target.closest("[data-material-picker]"), conversions, historical, materialUnits, priceHistory);
       } else if (event.target.matches("[data-factor-toggle], input[name$='-quantity'], input[name$='-factor']")) {
-        syncAdjustmentFields(event.target.closest("fieldset"), materialUnits);
+        const row = event.target.closest("fieldset");
+        syncAdjustmentFields(row, materialUnits);
+        updatePriceComparison(row, conversions, historical, priceHistory);
       }
     });
     form.addEventListener("input", (event) => {
       if (event.target.matches("input[name$='-quantity'], input[name$='-factor'], input[name$='-reason']")) {
-        syncAdjustmentFields(event.target.closest("fieldset"), materialUnits);
+        const row = event.target.closest("fieldset");
+        syncAdjustmentFields(row, materialUnits);
+        updatePriceComparison(row, conversions, historical, priceHistory);
       }
     });
     for (const details of form.querySelectorAll("details[data-new-material]")) {
@@ -198,12 +270,13 @@
       conversions = emptyCatalog.conversions;
       historical = emptyCatalog.historical_conversions;
       materialUnits = emptyCatalog.material_units;
+      priceHistory = emptyCatalog.price_history;
       for (const picker of form.querySelectorAll("[data-material-picker]")) {
         const select = picker.querySelector("select");
         previous.set(picker, select.value);
         picker.querySelector("[data-material-query]").value = "";
         fillPicker(picker, catalog, "");
-        showConversion(picker, conversions, historical, materialUnits);
+        showConversion(picker, conversions, historical, materialUnits, priceHistory);
       }
       status.textContent = value ? "Carregando materiais do destino..." : "";
       if (!value) return;
@@ -217,9 +290,10 @@
         conversions = catalog.conversions;
         historical = catalog.historical_conversions;
         materialUnits = catalog.material_units || {};
+        priceHistory = catalog.price_history || {};
         for (const picker of form.querySelectorAll("[data-material-picker]")) {
           fillPicker(picker, catalog, previous.get(picker));
-          showConversion(picker, conversions, historical, materialUnits);
+          showConversion(picker, conversions, historical, materialUnits, priceHistory);
         }
         status.textContent = catalog.materials.length ? "" : "Nenhum material cadastrado para este destino.";
       } catch {

@@ -2,7 +2,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError
 
@@ -83,11 +83,22 @@ def parse_invoice(content):
         description = field(line, "n:prod/n:xProd")
         unit = field(line, "n:prod/n:uCom")
         quantity = field(line, "n:prod/n:qCom")
+        raw_unit_price = field(line, "n:prod/n:vUnCom")
+        raw_total_price = field(line, "n:prod/n:vProd")
         if (not 1 <= len(code) <= 80 or not 1 <= len(description) <= 255 or not 1 <= len(unit) <= 40
                 or not re.fullmatch(r"[0-9]{1,15}(?:\.[0-9]{1,4})?", quantity) or Decimal(quantity) <= 0):
             raise ValidationError(f"Item {line_number}: codigo, descricao, unidade ou quantidade invalida.")
+        original_quantity = Decimal(quantity)
+        original_unit_price = None
+        if raw_unit_price and re.fullmatch(r"[0-9]{1,15}(?:\.[0-9]{1,10})?", raw_unit_price):
+            original_unit_price = Decimal(raw_unit_price).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        elif raw_total_price and re.fullmatch(r"[0-9]{1,15}(?:\.[0-9]{1,4})?", raw_total_price):
+            original_unit_price = (Decimal(raw_total_price) / original_quantity).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP,
+            )
         items.append(dict(number=line_number, supplier_code=code, description=description,
-                          original_unit=unit, original_quantity=Decimal(quantity)))
+                          original_unit=unit, original_quantity=original_quantity,
+                          original_unit_price=original_unit_price))
     return dict(access_key=key, invoice_number=number, source=supplier, supplier_document=document,
                 issued_on=issued_on, original_xml=content), items
 
@@ -109,8 +120,131 @@ def conversion_choices(materials):
         choices.setdefault(str(conversion.material_id), {})[conversion.normalized_source_unit] = {
             "token": conversion.review_token,
             "description": description,
+            "factor": f"{conversion.factor.normalize():f}",
         }
     return choices
+
+
+def _format_money_br(value: Decimal) -> str:
+    quantized = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    formatted = f"{quantized:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    return f"R$ {formatted}"
+
+
+def latest_material_prices(materials, *, exclude_receipt_id=None) -> dict[str, dict]:
+    """Retorna o último preço unitário pago (na unidade de estoque) por material em 1 única query."""
+    material_ids = [mat.pk if hasattr(mat, "pk") else mat for mat in materials]
+    if not material_ids:
+        return {}
+
+    qs = StockReceiptItem.objects.filter(
+        material_id__in=material_ids,
+        receipt__confirmed_at__isnull=False,
+        original_unit_price__isnull=False,
+        original_unit_price__gt=0,
+        original_quantity__gt=0,
+        confirmed_quantity__gt=0,
+    )
+    if exclude_receipt_id is not None:
+        qs = qs.exclude(receipt_id=exclude_receipt_id)
+
+    rows = qs.order_by("-receipt__received_on", "-receipt__confirmed_at", "-id").values(
+        "material_id",
+        "original_quantity",
+        "original_unit_price",
+        "confirmed_quantity",
+        "confirmed_unit",
+        "material__unit__code",
+        "receipt_id",
+        "receipt__invoice_number",
+        "receipt__received_on",
+        "receipt__source",
+    )
+
+    latest: dict[str, dict] = {}
+    for row in rows:
+        key = str(row["material_id"])
+        if key in latest:
+            continue
+        effective_price = (
+            (row["original_quantity"] * row["original_unit_price"]) / row["confirmed_quantity"]
+        ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if effective_price <= 0:
+            continue
+        received_on = row["receipt__received_on"]
+        latest[key] = {
+            "unit_price": f"{effective_price:.4f}",
+            "formatted_price": _format_money_br(effective_price),
+            "unit_code": row["confirmed_unit"] or row["material__unit__code"] or "",
+            "received_on": received_on.strftime("%d/%m/%Y") if received_on else "",
+            "invoice_number": row["receipt__invoice_number"] or "",
+            "receipt_id": row["receipt_id"],
+            "source": row["receipt__source"] or "",
+        }
+    return latest
+
+
+def compute_item_price_comparison(
+    item,
+    *,
+    material_id=None,
+    last_prices: dict[str, dict] | None = None,
+    quantity: Decimal | None = None,
+    factor: Decimal | None = None,
+    conversion_factor: Decimal | None = None,
+) -> dict | None:
+    if item.original_unit_price is None or item.original_quantity <= 0:
+        return None
+
+    effective_qty = item.original_quantity
+    if quantity is not None and quantity > 0:
+        effective_qty = quantity
+    elif factor is not None and factor > 0:
+        effective_qty = item.original_quantity * factor
+    elif conversion_factor is not None and conversion_factor > 0:
+        effective_qty = item.original_quantity * conversion_factor
+
+    current_price = (
+        (item.original_quantity * item.original_unit_price) / effective_qty
+    ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+    result = {
+        "current_price": current_price,
+        "current_formatted": _format_money_br(current_price),
+        "raw_unit_formatted": _format_money_br(item.original_unit_price),
+        "has_history": False,
+    }
+    if not material_id or not last_prices:
+        return result
+
+    last = last_prices.get(str(material_id))
+    if not last:
+        return result
+
+    last_price = Decimal(last["unit_price"])
+    if last_price <= 0:
+        return result
+
+    delta_pct = (((current_price - last_price) / last_price) * Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP,
+    )
+    sign = "+" if delta_pct > 0 else ""
+    delta_formatted = f"{sign}{str(delta_pct).replace('.', ',')}%"
+    direction = "up" if delta_pct > 0 else ("down" if delta_pct < 0 else "equal")
+    result.update(
+        {
+            "has_history": True,
+            "last_price": last_price,
+            "last_formatted": last["formatted_price"],
+            "last_unit_code": last["unit_code"],
+            "last_received_on": last["received_on"],
+            "last_invoice_number": last["invoice_number"],
+            "delta_pct": delta_pct,
+            "delta_formatted": delta_formatted,
+            "direction": direction,
+        }
+    )
+    return result
 
 
 def _description_tokens(description):
@@ -586,6 +720,96 @@ def resolve_quantity(item, material, quantity, factor, reason, conversion_token=
 
 
 @transaction.atomic
+def save_receipt_draft(receipt_id, drafts, user, *, destination_id, split_destinations=False):
+    """Salva rascunho parcial da conferência sem criar materiais ou movimentar saldos."""
+    receipt = StockReceipt.objects.defer("original_xml").select_for_update().get(pk=receipt_id)
+    if receipt.confirmed_at:
+        raise ValidationError("Recebimento ja confirmado.")
+
+    items = list(receipt.items.all())
+    if not items:
+        raise ValidationError("Recebimento sem itens.")
+
+    destination = StockLocation.objects.filter(pk=destination_id, is_active=True).first()
+    if destination is None:
+        raise ValidationError("O almoxarifado de destino esta inativo ou indisponivel.")
+    if receipt.destination.project_id and destination.project_id != receipt.destination.project_id:
+        raise ValidationError("Selecione um almoxarifado da mesma obra do recebimento.")
+
+    split_enabled = bool(split_destinations and receipt.access_key and destination.project_id is not None)
+    valid_item_destinations = set()
+    if split_enabled:
+        valid_item_destinations = set(
+            StockLocation.objects.filter(
+                project_id=destination.project_id, is_active=True,
+            ).values_list("pk", flat=True)
+        )
+
+    eligible_material_ids = set(destination_materials(destination).values_list("pk", flat=True))
+    can_add_material = user.has_perm("stock.add_material")
+
+    for item in items:
+        draft = drafts.get(item.pk)
+        if draft is None:
+            continue
+        selected = draft.get("material")
+        selected_id = selected.pk if selected and selected.pk in eligible_material_ids else None
+
+        name = (draft.get("new_material_name") or "").strip()
+        unit = draft.get("new_material_unit")
+        raw_attrs = draft.get("new_material_attributes") or {}
+        attributes = {
+            field: (raw_attrs.get(field) or "").strip()
+            for field in NEW_MATERIAL_ATTRIBUTES
+            if (raw_attrs.get(field) or "").strip()
+        }
+
+        if selected_id:
+            item.material_id = selected_id
+            item.draft_new_material_name = ""
+            item.new_material_unit = None
+            item.new_material_attributes = {}
+        else:
+            item.material_id = None
+            if can_add_material:
+                item.draft_new_material_name = name
+                item.new_material_unit = unit
+                item.new_material_attributes = attributes
+            else:
+                item.draft_new_material_name = ""
+                item.new_material_unit = None
+                item.new_material_attributes = {}
+
+        item_dest = draft.get("item_destination") if split_enabled else None
+        item.draft_destination_id = (
+            item_dest.pk if item_dest and item_dest.pk in valid_item_destinations else None
+        )
+        item.draft_conversion_token = (draft.get("conversion_token") or "").strip()
+        item.draft_quantity = draft.get("quantity")
+        item.draft_factor = draft.get("factor")
+        item.draft_reason = (draft.get("reason") or "").strip()
+        item.save(
+            update_fields=[
+                "material",
+                "draft_new_material_name",
+                "new_material_unit",
+                "new_material_attributes",
+                "draft_destination",
+                "draft_conversion_token",
+                "draft_quantity",
+                "draft_factor",
+                "draft_reason",
+            ]
+        )
+
+    receipt.destination = destination
+    receipt.draft_split_destinations = split_enabled
+    receipt.draft_saved_at = timezone.now()
+    receipt.save(update_fields=["destination", "draft_split_destinations", "draft_saved_at"])
+    return receipt
+
+
+@transaction.atomic
 def confirm_receipt(receipt_id, reviews, user, *, destination_id):
     receipt = StockReceipt.objects.defer("original_xml").select_for_update().get(pk=receipt_id)
     if receipt.confirmed_at:
@@ -664,10 +888,20 @@ def confirm_receipt(receipt_id, reviews, user, *, destination_id):
             movement_type=StockMovementType.PURCHASE_IN if receipt.access_key else StockMovementType.IN,
             note=" | ".join(part for part in (reference, receipt.source, item.review_note) if part),
         )
-        item.save(update_fields=["material", "confirmed_quantity", "confirmed_unit", "conversion_factor", "applied_conversion",
-                                 "learned_from", "review_note", "movement"])
+        item.draft_destination = None
+        item.draft_new_material_name = ""
+        item.draft_conversion_token = ""
+        item.draft_quantity = None
+        item.draft_factor = None
+        item.draft_reason = ""
+        item.save(update_fields=[
+            "material", "confirmed_quantity", "confirmed_unit", "conversion_factor", "applied_conversion",
+            "learned_from", "review_note", "movement", "draft_destination", "draft_new_material_name",
+            "draft_conversion_token", "draft_quantity", "draft_factor", "draft_reason",
+        ])
     receipt.confirmed_at = timezone.now()
     receipt.confirmed_by = user
+    receipt.draft_split_destinations = False
     used_destinations = set(item_destinations.values())
     receipt.destination_id = next(iter(used_destinations)) if len(used_destinations) == 1 else destination_id
-    receipt.save(update_fields=["confirmed_at", "confirmed_by", "destination"])
+    receipt.save(update_fields=["confirmed_at", "confirmed_by", "destination", "draft_split_destinations"])

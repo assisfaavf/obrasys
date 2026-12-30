@@ -25,9 +25,10 @@ function updateFinancing() {
     amount.hidden = !financing.checked || !choice.checked;
     field.disabled = amount.hidden;
 
-    const factor = BigInt(row.dataset.financingFactor.split('.')[1]);
+    const [intPart = '0', fracPart = ''] = String(row.dataset.financingFactor || '0').trim().split('.');
+    const factor = BigInt((intPart || '0') + fracPart);
+    const divisor = 10n ** BigInt(fracPart.length + 2);
     const scaled = cents * factor;
-    const divisor = 1000000000n;
     const whole = scaled / divisor;
     const remainder = scaled % divisor;
     const roundUp = remainder * 2n > divisor || (remainder * 2n === divisor && whole % 2n === 1n);
