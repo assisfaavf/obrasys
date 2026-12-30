@@ -1,76 +1,120 @@
 {% extends "billing/base.html" %}
 {% load stock_format %}
-{% block title %}{% if issue.is_withdrawal %}Retirada{% else %}Saída{% endif %} #{{ issue.pk }}{% endblock %}
+
+{% block title %}{% if issue.is_withdrawal %}Retirada{% else %}Sa&iacute;da{% endif %} #{{ issue.pk }} | Obrasys{% endblock %}
 {% block back_url %}{{ issues_url }}{% endblock %}
+
 {% block content %}
-  <h1>{% if issue.is_withdrawal %}Retirada{% else %}Saída{% endif %} #{{ issue.pk }}</h1>
-  <p>{{ issue.location }}{% if issue.project_location %} · {{ issue.project_location }}{% endif %}{% if issue.discipline %} · {{ issue.discipline }}{% endif %}{% if issue.environment %} · {{ issue.environment }}{% endif %}</p>
-  <p>{{ issue.application_date|date:"d/m/Y" }} · {{ issue.responsible }}{% if issue.reference %} · {{ issue.reference }}{% endif %}</p>
-  <p class="actions">
-    <a href="{{ issues_url }}">{% if issue.is_withdrawal %}Voltar às retiradas{% else %}Voltar às saídas{% endif %}</a>
-    {% if issue.source_history %}
-      <a href="{{ measurement_url }}">Vínculos da medição</a>
-    {% endif %}
-  </p>
-  {% if issue.confirmed_at %}
-    <h2>{% if issue.is_withdrawal %}Retirada confirmada{% else %}Saída confirmada{% endif %}</h2>
-    <div class="table-scroll">
-      <table>
-        <thead><tr><th>Material</th><th>Entregue</th>{% if issue.is_withdrawal %}<th>A conferir em campo</th>{% else %}<th>Pendente</th>{% endif %}<th>Vinculado</th><th>Devolvido</th><th>Ações</th></tr></thead>
-        <tbody>
-          {% for row in rows %}
-            <tr>
-              <td>{{ row.item.material }} ({{ row.item.unit.code }})</td>
-              <td>{{ row.item.quantity|quantity_for_unit:row.item.unit.code }}</td>
-              <td>{% if issue.is_withdrawal %}{{ row.available|quantity_for_unit:row.item.unit.code }}{% else %}{{ row.item.pending_quantity|quantity_for_unit:row.item.unit.code }}{% endif %}</td>
-              <td>{{ row.allocated|quantity_for_unit:row.item.unit.code }}</td><td>{{ row.returned|quantity_for_unit:row.item.unit.code }}</td>
-              <td>
-                {% if row.return_form %}
-                  <details>
-                    <summary>Registrar devolução</summary>
-                    <p>Disponível para devolução: {{ row.available|quantity_for_unit:row.item.unit.code }} {{ row.item.unit.code }}</p>
-                    <form method="post">
-                      {% csrf_token %}
-                      <input type="hidden" name="item" value="{{ row.item.pk }}">
-                      {{ row.return_form.as_p }}
-                      <button name="action" value="return">Confirmar devolução</button>
-                    </form>
-                  </details>
-                {% endif %}
-                {% if row.application_form %}
-                  <details{% if row.application_form.errors %} open{% endif %}>
-                    <summary>Conferir aplicação e lançar na medição</summary>
-                    <form method="post">
-                      {% csrf_token %}
-                      <input type="hidden" name="item" value="{{ row.item.pk }}">
-                      {{ row.application_form.as_p }}
-                      <button name="action" value="measure">Confirmar aplicação</button>
-                    </form>
-                  </details>
-                {% endif %}
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  <div class="page-header">
+    <div class="page-header-text">
+      <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+        <h1 style="margin: 0;">{% if issue.is_withdrawal %}Retirada{% else %}Sa&iacute;da{% endif %} #{{ issue.pk }}</h1>
+        {% if issue.confirmed_at %}
+          <span class="status-pill status-pill-ok">{% if issue.is_withdrawal %}Retirada confirmada{% else %}Saída confirmada{% endif %}</span>
+        {% else %}
+          <span class="status-pill status-pill-info">A conferir na entrega</span>
+        {% endif %}
+      </div>
     </div>
+    {% if issue.source_history %}
+      <div class="actions" style="margin: 0;">
+        <a class="button" href="{{ measurement_url }}">V&iacute;nculos da medi&ccedil;&atilde;o</a>
+      </div>
+    {% endif %}
+  </div>
+
+  <dl class="meta-grid">
+    <div class="meta-grid-item"><dt>Almoxarifado</dt><dd>{{ issue.location }}</dd></div>
+    <div class="meta-grid-item"><dt>Data</dt><dd>{{ issue.application_date|date:"d/m/Y" }}</dd></div>
+    <div class="meta-grid-item"><dt>Respons&aacute;vel</dt><dd>{{ issue.responsible }}</dd></div>
+    {% if issue.project_location %}<div class="meta-grid-item"><dt>Local</dt><dd>{{ issue.project_location }}</dd></div>{% endif %}
+    {% if issue.discipline %}<div class="meta-grid-item"><dt>Disciplina</dt><dd>{{ issue.discipline }}</dd></div>{% endif %}
+    {% if issue.environment %}<div class="meta-grid-item"><dt>Ambiente</dt><dd>{{ issue.environment }}</dd></div>{% endif %}
+    {% if issue.reference %}<div class="meta-grid-item"><dt>Refer&ecirc;ncia</dt><dd>{{ issue.reference }}</dd></div>{% endif %}
+  </dl>
+
+  {% if issue.confirmed_at %}
+    <section class="card">
+      <h2>{% if issue.is_withdrawal %}Retirada confirmada{% else %}Saída confirmada{% endif %}</h2>
+      <div class="table-scroll">
+        <table class="stock-data-table">
+          <thead>
+            <tr>
+              <th>Material</th>
+              <th class="num">Entregue</th>
+              <th class="num">{% if issue.is_withdrawal %}A conferir em campo{% else %}Pendente{% endif %}</th>
+              <th class="num">Vinculado</th>
+              <th class="num">Devolvido</th>
+              <th>A&ccedil;&otilde;es</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              <tr>
+                <td><strong>{{ row.item.material }}</strong> <span class="muted">({{ row.item.unit.code }})</span></td>
+                <td class="num">{{ row.item.quantity|quantity_for_unit:row.item.unit.code }}</td>
+                <td class="num">{% if issue.is_withdrawal %}{{ row.available|quantity_for_unit:row.item.unit.code }}{% else %}{{ row.item.pending_quantity|quantity_for_unit:row.item.unit.code }}{% endif %}</td>
+                <td class="num">{{ row.allocated|quantity_for_unit:row.item.unit.code }}</td>
+                <td class="num">{{ row.returned|quantity_for_unit:row.item.unit.code }}</td>
+                <td>
+                  {% if row.return_form %}
+                    <details class="admin-accordion" style="border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 0.4rem;">
+                      <summary style="padding: 0.45rem 0.7rem; font-size: 0.84rem;">Registrar devolu&ccedil;&atilde;o</summary>
+                      <div class="admin-accordion-body" style="padding: 0.75rem;">
+                        <p class="muted" style="margin-top: 0;">Dispon&iacute;vel para devolu&ccedil;&atilde;o: <strong>{{ row.available|quantity_for_unit:row.item.unit.code }} {{ row.item.unit.code }}</strong></p>
+                        <form method="post" class="django-form-grid">
+                          {% csrf_token %}
+                          <input type="hidden" name="item" value="{{ row.item.pk }}">
+                          {{ row.return_form.as_p }}
+                          <button class="button sm primary" name="action" value="return">Confirmar devolu&ccedil;&atilde;o</button>
+                        </form>
+                      </div>
+                    </details>
+                  {% endif %}
+                  {% if row.application_form %}
+                    <details class="admin-accordion" style="border: 1px solid var(--line); border-radius: var(--radius-sm);"{% if row.application_form.errors %} open{% endif %}>
+                      <summary style="padding: 0.45rem 0.7rem; font-size: 0.84rem;">Conferir aplica&ccedil;&atilde;o e lan&ccedil;ar na medi&ccedil;&atilde;o</summary>
+                      <div class="admin-accordion-body" style="padding: 0.75rem;">
+                        <form method="post" class="django-form-grid">
+                          {% csrf_token %}
+                          <input type="hidden" name="item" value="{{ row.item.pk }}">
+                          {{ row.application_form.as_p }}
+                          <button class="button sm primary" name="action" value="measure">Confirmar aplica&ccedil;&atilde;o</button>
+                        </form>
+                      </div>
+                    </details>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     {% if applications %}
-      <h2>Aplicações conferidas</h2>
-      <ul>
-        {% for allocation, link in applications %}
-          <li>{{ allocation.history.application_date|date:"d/m/Y" }} · {{ allocation.history.line.location|default:"Sem local" }} ·
-            {{ allocation.item.material.name }} · {{ allocation.quantity|quantity_for_unit:allocation.item.unit.code }} {{ allocation.item.unit.code }} ·
-            <a href="{{ link }}">Medição {{ allocation.history.line.period.number }}</a></li>
-        {% endfor %}
-      </ul>
+      <section class="card">
+        <h2>Aplica&ccedil;&otilde;es conferidas</h2>
+        <ul>
+          {% for allocation, link in applications %}
+            <li>{{ allocation.history.application_date|date:"d/m/Y" }} &middot; {{ allocation.history.line.location|default:"Sem local" }} &middot;
+              {{ allocation.item.material.name }} &middot; {{ allocation.quantity|quantity_for_unit:allocation.item.unit.code }} {{ allocation.item.unit.code }} &middot;
+              <a href="{{ link }}">Medi&ccedil;&atilde;o {{ allocation.history.line.period.number }}</a></li>
+          {% endfor %}
+        </ul>
+      </section>
     {% endif %}
   {% else %}
-    <h2>Conferir quantidades</h2>
-    <p>Informe o que foi entregue em cada item. A diferença fica registrada como pendente.</p>
-    <form method="post">
-      {% csrf_token %}
-      {{ form.as_p }}
-      <button class="button primary" name="action" value="confirm">{% if issue.is_withdrawal %}Confirmar retirada{% else %}Confirmar saída{% endif %}{% if issue.source_history %} e vincular à medição{% endif %}</button>
-    </form>
+    <section class="card">
+      <h2>Conferir quantidades</h2>
+      <p class="muted" style="margin-top: 0;">Informe o que foi entregue em cada item. A diferen&ccedil;a fica registrada como pendente.</p>
+      <form method="post" class="django-form-grid">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <div class="actions" style="margin-bottom: 0;">
+          <button class="button primary" name="action" value="confirm">{% if issue.is_withdrawal %}Confirmar retirada{% else %}Confirmar sa&iacute;da{% endif %}{% if issue.source_history %} e vincular &agrave; medi&ccedil;&atilde;o{% endif %}</button>
+        </div>
+      </form>
+    </section>
   {% endif %}
 {% endblock %}

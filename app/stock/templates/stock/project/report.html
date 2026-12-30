@@ -1,11 +1,21 @@
 {% extends "billing/base.html" %}
-{% block title %}Relatório de Estoque · {{ project }}{% endblock %}
+{% block title %}Relat&oacute;rio de Estoque · {{ project }} | Obrasys{% endblock %}
 {% block back_url %}{% url 'stock:project_stock' project.pk %}{% endblock %}
 {% block content %}
-  <h1>Relatório de Estoque</h1>
-  <p>{{ project }} · <a href="{% url 'stock:project_stock' project.pk %}">Voltar ao estoque da obra</a> ·
-    <a href="{% url 'stock:reports_home' %}">Relatório geral</a></p>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Relat&oacute;rio de Estoque</h1>
+      <p class="page-subtitle">Obra: <strong>{{ project }}</strong></p>
+    </div>
+    <div class="actions" style="margin: 0;">
+      <a class="button" href="{% url 'stock:reports_home' %}">Relat&oacute;rio geral</a>
+    </div>
+  </div>
+
   {% include "stock/project/_warehouse_balances.html" with rows=balances only %}
-  <h2>Movimentações da obra</h2>
-  {% include "stock/reports/_movements_table.html" with rows=movements %}
+
+  <section class="card">
+    <h2>Movimentações da obra</h2>
+    {% include "stock/reports/_movements_table.html" with rows=movements %}
+  </section>
 {% endblock %}

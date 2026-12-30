@@ -1,104 +1,155 @@
 {% extends "billing/base.html" %}
 {% load static %}
-{% block title %}Estoque da obra · {{ project }}{% endblock %}
+
+{% block title %}Estoque da obra · {{ project }} | Obrasys{% endblock %}
 {% block back_url %}{% url 'billing:project_detail' project.pk %}{% endblock %}
+
 {% block content %}
-  <h1>Estoque da obra</h1>
-  <p>{{ project }} · <a href="{% url 'billing:project_detail' project.pk %}">Voltar à obra</a></p>
-  <nav class="actions" aria-label="Estoque">
-    <a class="button" href="{% url 'stock:project_stock_balances' project.pk %}">Saldo por almoxarifado</a>
-    <a class="button" href="{% url 'stock:project_stock_balances' project.pk %}?stock_kind=supply">Saldo de insumos</a>
-    <a class="button" href="{% url 'stock:project_price_history' project.pk %}">Hist&oacute;rico de pre&ccedil;os</a>
-    <a class="button" href="{% url 'stock:project_stock_report' project.pk %}">Relatório de Estoque</a>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1>Estoque da obra</h1>
+      <p class="page-subtitle">Obra: <strong>{{ project }}</strong></p>
+    </div>
     {% if can_move %}
-      <a href="{% url 'stock:project_receipts' project.pk %}">Recebimentos e NF-e</a>
-      <a href="{% url 'stock:project_issues' project.pk %}">Saídas por aplicação</a>
-      <a href="{% url 'stock:project_issues' project.pk %}?retirada=1">Retiradas de material</a>
-      <a href="#movimentacao-avulsa">Movimentação avulsa</a>
+      <div class="actions" style="margin: 0;">
+        <a class="button primary" href="{% url 'stock:project_receipts' project.pk %}">Recebimentos e NF-e</a>
+        <a class="button" href="{% url 'stock:project_issues' project.pk %}">Sa&iacute;das por aplica&ccedil;&atilde;o</a>
+        <a class="button" href="{% url 'stock:project_issues' project.pk %}?retirada=1">Retiradas de material</a>
+      </div>
+    {% endif %}
+  </div>
+
+  <nav class="stock-toolbar" aria-label="Consultas e opera&ccedil;&otilde;es de estoque">
+    <div class="stock-toolbar-group">
+      <span class="stock-toolbar-label">Consultas</span>
+      <a class="button" href="{% url 'stock:project_stock_balances' project.pk %}">Saldo por almoxarifado</a>
+      <a class="button" href="{% url 'stock:project_stock_balances' project.pk %}?stock_kind=supply">Saldo de insumos</a>
+      <a class="button" href="{% url 'stock:project_price_history' project.pk %}">Histórico de preços</a>
+      <a class="button" href="{% url 'stock:project_stock_report' project.pk %}">Relatório de Estoque</a>
+    </div>
+    {% if can_move %}
+      <span class="stock-toolbar-sep" aria-hidden="true"></span>
+      <div class="stock-toolbar-group">
+        <span class="stock-toolbar-label">Atalho</span>
+        <a class="button sm" href="#movimentacao-avulsa">Movimenta&ccedil;&atilde;o avulsa</a>
+      </div>
     {% endif %}
   </nav>
+
   {% include "stock/project/_warehouse_balances.html" with rows=balances only %}
+
   <section class="card">
-    <h2>Integração com medições</h2>
-    {% if configuration %}
-      <p>Integração ativa desde {{ configuration.enabled_at|date:"d/m/Y H:i" }}.</p>
-    {% else %}
-      <p>Escolha o almoxarifado para iniciar a integração com as medições desta obra.</p>
-    {% endif %}
-    {% if can_configure %}
-      <details{% if warehouse_form.is_bound %} open{% endif %}>
-        <summary>Configurar integração da obra</summary>
-        <form method="post">{% csrf_token %}{{ warehouse_form.as_p }}
-          <button name="action" value="warehouse">Salvar almoxarifado</button>
-        </form>
-      </details>
-      <details{% if material_warehouse_form.is_bound %} open{% endif %}>
-        <summary>Definir almoxarifado por material</summary>
-        <p>A medição baixa do único almoxarifado com saldo. Quando há saldo em mais de um local, defina qual tem preferência.</p>
-        <form method="post">{% csrf_token %}{{ material_warehouse_form.as_p }}
-          <button name="action" value="material_warehouse">Salvar almoxarifado do material</button>
-        </form>
-        {% if material_warehouses %}
-          <ul>{% for assignment in material_warehouses %}<li>{{ assignment.material }} · {{ assignment.warehouse }}</li>{% endfor %}</ul>
-        {% endif %}
-      </details>
-      <details{% if rule_form.is_bound %} open{% endif %}>
-        <summary>Definir regra por item da EAP</summary>
-        <form method="post">{% csrf_token %}{{ rule_form.as_p }}
-          <button name="action" value="rule">Salvar regra</button>
-        </form>
-        {% if rules %}
-          <ul>{% for rule in rules %}<li>{{ rule.item }} · {{ rule.get_action_display }}{% if rule.material %} · {{ rule.material }} · fator {{ rule.factor }}{% endif %}</li>{% endfor %}</ul>
-        {% endif %}
-      </details>
-    {% endif %}
-    {% if can_link and periods %}
-      <details>
-        <summary>Vincular saídas já entregues</summary>
-        <ul>{% for period in periods %}<li><a href="{% url 'stock:project_measurement_issues' project.pk period.pk %}">Medição {{ period.number }} · {{ period.ref_month|date:"m/Y" }}</a></li>{% endfor %}</ul>
-      </details>
-    {% endif %}
-  </section>
-  <section class="card">
-    <h2>Pendências das medições</h2>
+    <div class="section-heading">
+      <h2>Pendências das medições</h2>
+      {% if pending %}
+        <span class="status-pill status-pill-warning">{{ pending|length }} pendência(s)</span>
+      {% else %}
+        <span class="status-pill status-pill-ok">Em dia</span>
+      {% endif %}
+    </div>
     {% if pending %}
       <div class="table-scroll">
-        <table>
-          <thead><tr><th>Medição</th><th>Item</th><th>Pendência</th>{% if can_move %}<th>Ação</th>{% endif %}</tr></thead>
+        <table class="stock-data-table">
+          <thead><tr><th>Medi&ccedil;&atilde;o</th><th>Item</th><th>Pend&ecirc;ncia</th>{% if can_move %}<th>A&ccedil;&atilde;o</th>{% endif %}</tr></thead>
           <tbody>{% for posting in pending %}
             <tr>
-              <td>{% if perms.billing.view_measurementperiod %}<a href="{% url 'billing:measurement_detail' posting.line.period_id %}">{{ posting.line.period.number }}</a>{% else %}{{ posting.line.period.number }}{% endif %}</td>
-              <td>{{ posting.line.item|default:posting.line.extra_description }}</td><td>{{ posting.pending_reason }}</td>
-              {% if can_move %}<td><form method="post">{% csrf_token %}<input type="hidden" name="posting" value="{{ posting.pk }}"><button name="action" value="retry">Tentar novamente</button></form></td>{% endif %}
+              <td>{% if perms.billing.view_measurementperiod %}<a href="{% url 'billing:measurement_detail' posting.line.period_id %}"><strong>Medi&ccedil;&atilde;o {{ posting.line.period.number }}</strong></a>{% else %}{{ posting.line.period.number }}{% endif %}</td>
+              <td>{{ posting.line.item|default:posting.line.extra_description }}</td>
+              <td>{{ posting.pending_reason }}</td>
+              {% if can_move %}<td><form method="post" style="margin: 0;">{% csrf_token %}<input type="hidden" name="posting" value="{{ posting.pk }}"><button class="button sm" name="action" value="retry">Tentar novamente</button></form></td>{% endif %}
             </tr>
           {% endfor %}</tbody>
         </table>
       </div>
     {% else %}
-      <p>Nenhuma pendência de integração.</p>
+      <p class="muted" style="margin: 0;">Nenhuma pend&ecirc;ncia de integra&ccedil;&atilde;o.</p>
     {% endif %}
   </section>
+
   {% if can_move %}
     <section class="card" id="movimentacao-avulsa">
-      <h2>Movimentação avulsa</h2>
-      <p>Registre entradas, saídas e ajustes no almoxarifado escolhido, independentemente da medição. Para mover saldo entre almoxarifados, selecione Transferência e informe o destino.</p>
-      <form method="post" id="stock-movement-form">
+      <h2>Movimenta&ccedil;&atilde;o avulsa</h2>
+      <p class="muted" style="margin-top: 0;">Registre entradas, sa&iacute;das e ajustes no almoxarifado escolhido, independentemente da medi&ccedil;&atilde;o. Para mover saldo entre almoxarifados, selecione Transfer&ecirc;ncia e informe o destino.</p>
+      <form method="post" id="stock-movement-form" class="django-form-grid">
         {% csrf_token %}
         {{ movement_form.non_field_errors }}
         {{ movement_form.request_id.errors }}{{ movement_form.request_id }}
-        <div>{{ movement_form.movement_type.as_field_group }}</div>
-        <div>{{ movement_form.location.as_field_group }}</div>
-        <div>{{ movement_form.material.as_field_group }}</div>
-        <div>{{ movement_form.quantity.as_field_group }}</div>
-        <fieldset class="stock-movement-destination" data-movement-destination>
-          <legend>Destino da transferência</legend>
-          <div>{{ movement_form.target_location.as_field_group }}</div>
-          <div>{{ movement_form.target_material.as_field_group }}</div>
+        <div class="form-grid">
+          <div class="form-field">{{ movement_form.movement_type.as_field_group }}</div>
+          <div class="form-field">{{ movement_form.location.as_field_group }}</div>
+          <div class="form-field">{{ movement_form.quantity.as_field_group }}</div>
+        </div>
+        <div style="margin-top: 0.75rem;">{{ movement_form.material.as_field_group }}</div>
+        <fieldset class="stock-movement-destination card" data-movement-destination style="background: var(--surface-subtle);">
+          <legend>Destino da transfer&ecirc;ncia</legend>
+          <div class="form-grid">
+            <div class="form-field">{{ movement_form.target_location.as_field_group }}</div>
+            <div class="form-field">{{ movement_form.target_material.as_field_group }}</div>
+          </div>
         </fieldset>
         <div>{{ movement_form.note.as_field_group }}</div>
-        <button class="button primary" name="action" value="movement">Registrar movimentação</button>
+        <div class="actions" style="margin-bottom: 0;">
+          <button class="button primary" name="action" value="movement">Registrar movimenta&ccedil;&atilde;o</button>
+        </div>
       </form>
     </section>
     <script src="{% static 'stock/project_movement.js' %}" defer></script>
   {% endif %}
+
+  <section class="card">
+    <div class="section-heading">
+      <h2>Integra&ccedil;&atilde;o com medi&ccedil;&otilde;es</h2>
+      {% if configuration %}
+        <span class="status-pill status-pill-ok">Ativa desde {{ configuration.enabled_at|date:"d/m/Y H:i" }}</span>
+      {% else %}
+        <span class="status-pill status-pill-neutral">N&atilde;o ativada</span>
+      {% endif %}
+    </div>
+    {% if not configuration %}
+      <p class="muted" style="margin-top: 0;">Escolha o almoxarifado para iniciar a integra&ccedil;&atilde;o com as medi&ccedil;&otilde;es desta obra.</p>
+    {% endif %}
+    <div style="display: flex; flex-direction: column; gap: 0.65rem;">
+      {% if can_configure %}
+        <details class="admin-accordion" style="border: 1px solid var(--line); border-radius: var(--radius-md);"{% if warehouse_form.is_bound %} open{% endif %}>
+          <summary>Configurar integra&ccedil;&atilde;o da obra</summary>
+          <div class="admin-accordion-body">
+            <form method="post" class="django-form-grid">{% csrf_token %}{{ warehouse_form.as_p }}
+              <button class="button primary" name="action" value="warehouse">Salvar almoxarifado</button>
+            </form>
+          </div>
+        </details>
+        <details class="admin-accordion" style="border: 1px solid var(--line); border-radius: var(--radius-md);"{% if material_warehouse_form.is_bound %} open{% endif %}>
+          <summary>Definir almoxarifado por material</summary>
+          <div class="admin-accordion-body">
+            <p class="muted" style="margin-top: 0;">A medi&ccedil;&atilde;o baixa do &uacute;nico almoxarifado com saldo. Quando h&aacute; saldo em mais de um local, defina qual tem prefer&ecirc;ncia.</p>
+            <form method="post" class="django-form-grid">{% csrf_token %}{{ material_warehouse_form.as_p }}
+              <button class="button primary" name="action" value="material_warehouse">Salvar almoxarifado do material</button>
+            </form>
+            {% if material_warehouses %}
+              <ul>{% for assignment in material_warehouses %}<li>{{ assignment.material }} &middot; {{ assignment.warehouse }}</li>{% endfor %}</ul>
+            {% endif %}
+          </div>
+        </details>
+        <details class="admin-accordion" style="border: 1px solid var(--line); border-radius: var(--radius-md);"{% if rule_form.is_bound %} open{% endif %}>
+          <summary>Definir regra por item da EAP</summary>
+          <div class="admin-accordion-body">
+            <form method="post" class="django-form-grid">{% csrf_token %}{{ rule_form.as_p }}
+              <button class="button primary" name="action" value="rule">Salvar regra</button>
+            </form>
+            {% if rules %}
+              <ul>{% for rule in rules %}<li>{{ rule.item }} &middot; {{ rule.get_action_display }}{% if rule.material %} &middot; {{ rule.material }} &middot; fator {{ rule.factor }}{% endif %}</li>{% endfor %}</ul>
+            {% endif %}
+          </div>
+        </details>
+      {% endif %}
+      {% if can_link and periods %}
+        <details class="admin-accordion" style="border: 1px solid var(--line); border-radius: var(--radius-md);">
+          <summary>Vincular sa&iacute;das j&aacute; entregues</summary>
+          <div class="admin-accordion-body">
+            <ul style="margin: 0;">{% for period in periods %}<li><a href="{% url 'stock:project_measurement_issues' project.pk period.pk %}">Medi&ccedil;&atilde;o {{ period.number }} &middot; {{ period.ref_month|date:"m/Y" }}</a></li>{% endfor %}</ul>
+          </div>
+        </details>
+      {% endif %}
+    </div>
+  </section>
 {% endblock %}
