@@ -154,9 +154,13 @@ class BoletimPdfSiengeDecouplingAndRetentionTests(TestCase):
             sig_table = doc.tables[-1]
             self.assertEqual(sig_table.rows[0].cells[0].text, f"Responsável — {self.client_obj.name}")
             self.assertEqual(sig_table.rows[0].cells[1].text, "Responsável — F A ALVES VASCONCELOS LTDA.")
+            self.assertIn("Assinatura", sig_table.rows[1].cells[0].text)
+            self.assertNotIn("Carimbo", sig_table.rows[1].cells[0].text)
             sig_tr_height = sig_table.rows[1]._tr.find(".//" + qn("w:trHeight"))
             self.assertIsNotNone(sig_tr_height)
-            self.assertGreaterEqual(int(sig_tr_height.get(qn("w:val"))), 3000)
+            self.assertGreaterEqual(int(sig_tr_height.get(qn("w:val"))), 2400)
+            body_text = "\n".join(p.text for p in doc.paragraphs)
+            self.assertIn("__________________, _____ de ___________________ de _____", body_text)
 
             pdf_file = outdir / f"{docx_path.stem}.pdf"
             pdf_file.write_bytes(b"%PDF-1.4\n%Obrasys test boletim\n%%EOF\n")

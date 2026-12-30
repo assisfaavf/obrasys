@@ -43,7 +43,8 @@ COMPANY_HEADER_LINES = (
     "C.G.F. : 06.853.399 - 3",
 )
 COMPANY_LEGAL_NAME = "F A ALVES VASCONCELOS LTDA."
-SIGNATURE_BOX_HEIGHT_TWIPS = 3400  # ~6.0 cm tall signature area
+SIGNATURE_BOX_HEIGHT_TWIPS = 2600  # ~4.6 cm tall signature area
+LOCATION_DATE_LINE = "__________________, _____ de ___________________ de _____"
 LOGO_LEFT_CM = -0.59
 LOGO_WIDTH_CM = 4.64
 LOGO_RIGHT_CM = LOGO_LEFT_CM + LOGO_WIDTH_CM  # 4.05 cm
@@ -228,16 +229,24 @@ def _add_signature_table(document: Document, period: MeasurementPeriod, layout: 
             bold=False,
             alignment=WD_ALIGN_PARAGRAPH.CENTER,
         )
-        p_line.paragraph_format.space_before = Pt(48)
+        p_line.paragraph_format.space_before = Pt(36)
         p_line.paragraph_format.space_after = Pt(3)
 
-        p_label = cell.add_paragraph("Assinatura / Carimbo / Data")
+        p_label = cell.add_paragraph("Assinatura")
         _format_cell_paragraph(
             p_label,
             font_size_pt=8.5,
             bold=False,
             alignment=WD_ALIGN_PARAGRAPH.CENTER,
         )
+
+    date_para = document.add_paragraph(LOCATION_DATE_LINE)
+    date_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    date_para.paragraph_format.space_before = Pt(14)
+    date_para.paragraph_format.space_after = Pt(0)
+    for run in date_para.runs:
+        run.font.name = PDF_FONT_FAMILY
+        run.font.size = Pt(9.5)
 
 
 def _clear_body_keep_sectpr(document: Document) -> None:
