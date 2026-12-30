@@ -19,11 +19,11 @@ from billing.models import (
 )
 from billing.services.measurement_calc import _format_br_decimal, get_items_cumulative_map
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt
+from docx.shared import Cm, Pt
 from exports.models import ExportStatus, ExportType, MeasurementExport
 from utils.paths import get_exports_dir, get_template_path
 from utils.pdf import convert_docx_to_pdf
@@ -34,6 +34,15 @@ BODY_FONT_SIZE_PT = 7.5
 PORTRAIT_TEMPLATE_NAME = "modelo_boletim.docx"
 LANDSCAPE_TEMPLATE_NAME = "modelo_boletim_landscape.docx"
 DEFAULT_PDF_TIMEOUT_SECONDS = 60
+
+COMPANY_HEADER_LINES = (
+    "RUA CONSELHEIRO RODRIGUES JUNIOR, 359, CENTRO - SOBRAL - CE.",
+    "FONE: (88) 988021038 - EMAIL: spateeng@gmail.com",
+    "C.G.C.: 23.471.824/0001 - 45",
+    "C.G.F. : 06.853.399 - 3",
+)
+COMPANY_LEGAL_NAME = "F A ALVES VASCONCELOS LTDA."
+SIGNATURE_BOX_HEIGHT_TWIPS = 3400  # ~6.0 cm tall signature area
 
 FINANCIAL_STATUS_LABELS = {
     FinancialStatus.OPEN: "Em aberto",
@@ -71,6 +80,138 @@ def _location_str(line) -> str:
     if location == "-":
         return reference
     return f"{location} | {reference}"
+
+
+def _configure_header(document: Document, layout: str) -> None:
+    """Adiciona os dados institucionais ao cabeçalho preservando a logo e a linha divisória na posição original."""
+    if not document.sections:
+        return
+
+    section = document.sections[0]
+    header = section.header
+    if not header.paragraphs:
+        return
+
+    # Mantém a distância do topo suficiente para o cabeçalho completo (logo + dados + razão social + linha)
+    section.top_margin = Cm(3.6) if layout == "landscape" else Cm(3.7)
+    if layout == "portrait" and section.right_margin < Cm(1.0):
+        section.right_margin = Cm(1.2)
+
+    logo_para = header.paragraphs[0]
+    logo_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    logo_para.paragraph_format.left_indent = Cm(4.6)
+    logo_para.paragraph_format.space_after = Pt(2)
+    logo_para.paragraph_format.line_spacing = 1.08
+
+    for idx, line_text in enumerate(COMPANY_HEADER_LINES):
+        run = logo_para.add_run(line_text)
+        run.bold = True
+        run.font.name = "DejaVu Sans"
+        run.font.size = Pt(8.5)
+        if idx < len(COMPANY_HEADER_LINES) - 1:
+            run.add_break()
+
+    legal_para = header.paragraphs[1] if len(header.paragraphs) > 1 else header.add_paragraph("")
+    legal_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    legal_para.paragraph_format.left_indent = Cm(-0.55)
+    legal_para.paragraph_format.space_before = Pt(6)
+    legal_para.paragraph_format.space_after = Pt(4)
+    legal_run = legal_para.add_run(COMPANY_LEGAL_NAME)
+    legal_run.bold = False
+    legal_run.font.name = "DejaVu Sans"
+    legal_run.font.size = Pt(9.5)
+
+    # Ajusta levemente a linha divisória (Conector reto) para ficar logo abaixo da razão social
+    for anchor in legal_para._p.findall(".//" + qn("wp:anchor")):
+        pos_v = anchor.find(qn("wp:positionV"))
+        if pos_v is not None:
+            offset_el = pos_v.find(qn("wp:posOffset"))
+            if offset_el is not None:
+                offset_el.text = str(int(Cm(0.55)))
+
+
+def _add_signature_table(document: Document, layout: str) -> None:
+    table = document.add_table(rows=2, cols=2)
+    table.style = "Table Grid"
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+
+    tbl_pr = table._tbl.tblPr
+    existing_tbl_w = tbl_pr.find(qn("w:tblW"))
+    if existing_tbl_w is not None:
+        tbl_pr.remove(existing_tbl_w)
+    tbl_w = OxmlElement("w:tblW")
+    tbl_w.set(qn("w:type"), "pct")
+    tbl_w.set(qn("w:w"), "5000")  # 100% da largura útil da página
+    tbl_pr.append(tbl_w)
+
+    existing_tbl_ind = tbl_pr.find(qn("w:tblInd"))
+    if existing_tbl_ind is not None:
+        tbl_pr.remove(existing_tbl_ind)
+
+    _set_table_borders(table)
+
+    # Linha de título das assinaturas
+    header_row = table.rows[0]
+    tr_pr_0 = header_row._tr.get_or_add_trPr()
+    tr_height_0 = OxmlElement("w:trHeight")
+    tr_height_0.set(qn("w:val"), "480")
+    tr_height_0.set(qn("w:hRule"), "atLeast")
+    tr_pr_0.append(tr_height_0)
+
+    titles = ("Responsável contratante", "Responsável contratado")
+    for col_idx, title_text in enumerate(titles):
+        cell = header_row.cells[col_idx]
+        cell.text = title_text
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        _remove_cell_shading(cell)
+        _set_cell_borders(cell)
+        _set_cell_padding(cell, padding_pt=6)
+        _set_cell_width_pct(cell, 50)
+        for paragraph in cell.paragraphs:
+            _format_cell_paragraph(
+                paragraph,
+                font_size_pt=10,
+                bold=True,
+                alignment=WD_ALIGN_PARAGRAPH.CENTER,
+            )
+
+    # Linha ampla para assinatura física ou carimbo digital
+    sig_row = table.rows[1]
+    tr_pr_1 = sig_row._tr.get_or_add_trPr()
+    tr_height_1 = OxmlElement("w:trHeight")
+    tr_height_1.set(qn("w:val"), str(SIGNATURE_BOX_HEIGHT_TWIPS))
+    tr_height_1.set(qn("w:hRule"), "atLeast")
+    tr_pr_1.append(tr_height_1)
+
+    sig_line = "_" * (62 if layout == "landscape" else 44)
+    for col_idx in range(2):
+        cell = sig_row.cells[col_idx]
+        cell.text = ""
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
+        _remove_cell_shading(cell)
+        _set_cell_borders(cell)
+        _set_cell_padding(cell, padding_pt=10)
+        _set_cell_width_pct(cell, 50)
+
+        p_line = cell.paragraphs[0]
+        p_line.add_run(sig_line)
+        _format_cell_paragraph(
+            p_line,
+            font_size_pt=9,
+            bold=False,
+            alignment=WD_ALIGN_PARAGRAPH.CENTER,
+        )
+        p_line.paragraph_format.space_before = Pt(48)
+        p_line.paragraph_format.space_after = Pt(3)
+
+        p_label = cell.add_paragraph("Assinatura / Carimbo / Data")
+        _format_cell_paragraph(
+            p_label,
+            font_size_pt=8.5,
+            bold=False,
+            alignment=WD_ALIGN_PARAGRAPH.CENTER,
+        )
 
 
 def _clear_body_keep_sectpr(document: Document) -> None:
@@ -495,12 +636,7 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
     )
 
     document.add_paragraph("")
-    signatures = document.add_table(rows=2, cols=2)
-    signatures.rows[0].cells[0].text = "Responsável contratante"
-    signatures.rows[0].cells[1].text = "Responsável contratado"
-    signatures.rows[1].cells[0].text = "____________________________"
-    signatures.rows[1].cells[1].text = "____________________________"
-    _style_table(signatures, column_widths=columns["signatures"], description_columns=set())
+    _add_signature_table(document, layout)
 
 
 def _atomic_write_pdf(source_pdf_path: Path, target_pdf_path: Path) -> None:
@@ -554,6 +690,7 @@ def generate_pdf_boletim(period_id: int, layout: str = "landscape", *, created_b
             temp_docx_path = tmp_dir_path / f"boletim_{period.id}.docx"
 
             document = Document(str(template_path))
+            _configure_header(document, normalized_layout)
             _clear_body_keep_sectpr(document)
             _render_docx_content(document, period, normalized_layout)
             document.save(str(temp_docx_path))

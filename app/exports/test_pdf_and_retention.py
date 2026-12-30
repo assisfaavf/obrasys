@@ -135,8 +135,23 @@ class BoletimPdfSiengeDecouplingAndRetentionTests(TestCase):
         self.assertEqual(data["balance_due"], Decimal("1300.00"))
 
         def fake_convert_docx_to_pdf(docx_path: Path, outdir: Path, *, timeout=None) -> Path:
+            from docx import Document
+            from docx.oxml.ns import qn
+
             self.assertTrue(docx_path.is_file())
             self.assertIsNotNone(timeout)
+            doc = Document(str(docx_path))
+            header_text = "\n".join(p.text for p in doc.sections[0].header.paragraphs)
+            self.assertIn("RUA CONSELHEIRO RODRIGUES JUNIOR, 359, CENTRO - SOBRAL - CE.", header_text)
+            self.assertIn("FONE: (88) 988021038 - EMAIL: spateeng@gmail.com", header_text)
+            self.assertIn("C.G.C.: 23.471.824/0001 - 45", header_text)
+            self.assertIn("C.G.F. : 06.853.399 - 3", header_text)
+            self.assertIn("F A ALVES VASCONCELOS LTDA.", header_text)
+            sig_table = doc.tables[-1]
+            sig_tr_height = sig_table.rows[1]._tr.find(".//" + qn("w:trHeight"))
+            self.assertIsNotNone(sig_tr_height)
+            self.assertGreaterEqual(int(sig_tr_height.get(qn("w:val"))), 3000)
+
             pdf_file = outdir / f"{docx_path.stem}.pdf"
             pdf_file.write_bytes(b"%PDF-1.4\n%Obrasys test boletim\n%%EOF\n")
             return pdf_file
