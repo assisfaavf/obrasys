@@ -116,17 +116,16 @@ class BoletimPdfSiengeDecouplingAndRetentionTests(TestCase):
         )
 
         data = _build_period_data(period)
-        self.assertEqual(len(data["contracted_rows"]), 2)
-        # Line 1: 70 effective * R$ 15,00 = R$ 1.050,00; location includes Apt 101
-        self.assertEqual(data["contracted_rows"][0][2], "T-A | Apt 101")
-        self.assertEqual(data["contracted_rows"][0][3], "70,000")
-        self.assertEqual(data["contracted_rows"][0][5], "100,000")
-        self.assertEqual(data["contracted_rows"][0][9], "R$ 1.050,00")
-        # Line 2: 30 effective * R$ 15,00 = R$ 450,00; excess = 20
-        self.assertEqual(data["contracted_rows"][1][2], "T-B | Apt 202")
-        self.assertEqual(data["contracted_rows"][1][3], "30,000")
-        self.assertEqual(data["contracted_rows"][1][9], "R$ 450,00")
+        # Itens contratados consolidados por item da EAP (sem colunas Local e Observacao/Justif.)
+        self.assertEqual(len(data["contracted_rows"]), 1)
+        self.assertEqual(len(data["contracted_rows"][0]), 9)
+        self.assertEqual(data["contracted_rows"][0][0], "01.01")
+        self.assertEqual(data["contracted_rows"][0][2], "100,000")
+        self.assertEqual(data["contracted_rows"][0][4], "100,000")
+        self.assertEqual(data["contracted_rows"][0][8], "R$ 1.500,00")
+        # Excedentes mantem Local e Justificativa (20 excess on loc_b * R$ 15,00 = R$ 300,00)
         self.assertEqual(len(data["excedentes_rows"]), 1)
+        self.assertEqual(data["excedentes_rows"][0][2], "T-B | Apt 202")
         self.assertEqual(data["excedentes_rows"][0][4], "20,000")
         self.assertEqual(data["excedentes_rows"][0][5], "R$ 300,00")
         self.assertEqual(data["excedentes_rows"][0][6], "Circuito adicional aprovado")
@@ -151,6 +150,9 @@ class BoletimPdfSiengeDecouplingAndRetentionTests(TestCase):
             self.assertIn("C.G.F. : 06.853.399 - 3", header_text)
             self.assertIn("F A ALVES VASCONCELOS LTDA.", header_text)
             self.assertEqual(header_paras[1].alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            contracted_headers = [c.text for c in doc.tables[0].rows[0].cells]
+            self.assertNotIn("Local", contracted_headers)
+            self.assertNotIn("Observação / Justif.", contracted_headers)
             sig_table = doc.tables[-1]
             self.assertEqual(sig_table.rows[0].cells[0].text, f"Responsável — {self.client_obj.name}")
             self.assertEqual(sig_table.rows[0].cells[1].text, "Responsável — F A ALVES VASCONCELOS LTDA.")

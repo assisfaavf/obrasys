@@ -478,45 +478,45 @@ def _build_period_data(period: MeasurementPeriod) -> dict:
     contracted_rows: list[list[str]] = []
     excedentes_rows: list[list[str]] = []
 
-    for line in contracted_lines:
-        effective_qty = effective_by_line.get(line.id, Decimal("0"))
-        excess_qty = excess_by_line.get(line.id, Decimal("0"))
-        previous = previous_by_item.get(line.item_id, Decimal("0"))
-        accumulated = previous + period_effective_by_item.get(line.item_id, Decimal("0"))
-        contracted_qty = line.item.qty_contracted or Decimal("0")
+    for item_id, item_lines in contracted_lines_by_item.items():
+        item = item_lines[0].item
+        total_effective = period_effective_by_item.get(item_id, Decimal("0"))
+        previous = previous_by_item.get(item_id, Decimal("0"))
+        accumulated = previous + total_effective
+        contracted_qty = item.qty_contracted or Decimal("0")
         balance = contracted_qty - accumulated
         percent = (accumulated / contracted_qty * Decimal("100")) if contracted_qty > 0 else Decimal("0")
-        unit_price = (line.item.pu_material or Decimal("0")) + (line.item.pu_labor or Decimal("0"))
-        line_value = effective_qty * unit_price
+        unit_price = (item.pu_material or Decimal("0")) + (item.pu_labor or Decimal("0"))
+        item_period_value = total_effective * unit_price
 
         contracted_rows.append(
             [
-                _to_str(line.item.eap_code),
-                _to_str(line.item.description),
-                _location_str(line),
-                _format_br_decimal(effective_qty, 3),
+                _to_str(item.eap_code),
+                _to_str(item.description),
+                _format_br_decimal(total_effective, 3),
                 _format_br_decimal(previous, 3),
                 _format_br_decimal(accumulated, 3),
                 _format_br_decimal(contracted_qty, 3),
                 _format_br_decimal(balance, 3),
                 f"{_format_br_decimal(percent, 2)}%",
-                _format_money_br(line_value),
-                _to_str(line.excess_justification or line.note or "-"),
+                _format_money_br(item_period_value),
             ]
         )
 
-        if excess_qty > 0:
-            excedentes_rows.append(
-                [
-                    _to_str(line.item.eap_code),
-                    _to_str(line.item.description),
-                    _location_str(line),
-                    _format_br_decimal(contracted_qty, 3),
-                    _format_br_decimal(excess_qty, 3),
-                    _format_money_br(excess_qty * unit_price),
-                    _to_str(line.excess_justification or "-"),
-                ]
-            )
+        for line in item_lines:
+            excess_qty = excess_by_line.get(line.id, Decimal("0"))
+            if excess_qty > 0:
+                excedentes_rows.append(
+                    [
+                        _to_str(item.eap_code),
+                        _to_str(item.description),
+                        _location_str(line),
+                        _format_br_decimal(contracted_qty, 3),
+                        _format_br_decimal(excess_qty, 3),
+                        _format_money_br(excess_qty * unit_price),
+                        _to_str(line.excess_justification or "-"),
+                    ]
+                )
 
     extra_rows: list[list[str]] = []
     for line in extra_lines:
@@ -562,14 +562,14 @@ def _build_period_data(period: MeasurementPeriod) -> dict:
 def _column_config(layout: str) -> dict:
     if layout == "landscape":
         return {
-            "contracted": [6, 33, 8, 6, 6, 6, 6, 6, 5, 8, 10],
+            "contracted": [7, 39, 8, 7, 8, 8, 7, 6, 10],
             "extras": [36, 6, 6, 7, 9, 9, 9, 18],
             "excedentes": [8, 34, 10, 10, 10, 11, 17],
             "summary": [45, 55],
             "signatures": [50, 50],
         }
     return {
-        "contracted": [7, 25, 8, 7, 7, 7, 7, 7, 6, 9, 10],
+        "contracted": [8, 30, 9, 8, 9, 9, 8, 7, 12],
         "extras": [28, 7, 7, 8, 10, 10, 10, 20],
         "excedentes": [9, 30, 11, 10, 10, 12, 18],
         "summary": [45, 55],
@@ -600,7 +600,6 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
             [
                 "EAP",
                 "Descrição",
-                "Local",
                 "Qtd período",
                 "Anterior",
                 "Acumulado",
@@ -608,11 +607,10 @@ def _render_docx_content(document: Document, period: MeasurementPeriod, layout: 
                 "Saldo",
                 "%",
                 "Valor período",
-                "Observação / Justif.",
             ],
             data["contracted_rows"],
             column_widths=columns["contracted"],
-            description_columns={1, 10},
+            description_columns={1},
         )
     else:
         document.add_paragraph("Sem itens contratados.")
