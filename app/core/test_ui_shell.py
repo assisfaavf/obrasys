@@ -105,6 +105,8 @@ class UiShellAndNavigationTests(TestCase):
         self.assertEqual(home_resp.status_code, 200)
         self.assertContains(home_resp, "app-sidebar")
         self.assertContains(home_resp, "data-sidebar-toggle")
+        self.assertContains(home_resp, "data-theme-toggle")
+        self.assertContains(home_resp, "obrasys.theme")
         self.assertContains(home_resp, "sidebar-no-transition")
         # Sidebar expanded uses only centered SPATE logo (no Obrasys text button) and collapsed uses desktop icon
         self.assertContains(home_resp, "obrasys-192.png")

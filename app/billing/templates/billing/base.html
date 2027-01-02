@@ -5,10 +5,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Obrasys{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/obrasys.css' %}?v=8">
+  <link rel="stylesheet" href="{% static 'css/obrasys.css' %}?v=9">
   <script>
     (function () {
       try {
+        if (window.localStorage.getItem("obrasys.theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
         if (window.matchMedia("(min-width: 961px)").matches && window.localStorage.getItem("obrasys.sidebarCollapsed") === "1") {
           document.documentElement.classList.add("sidebar-collapsed", "sidebar-no-transition");
         }
@@ -289,31 +292,48 @@
             {% endblock %}
           </div>
 
-          {% block header_account %}
-            {% if request.user.is_authenticated %}
-              <div class="account-controls">
-                <span class="account">
-                  <span class="account-avatar" aria-hidden="true">{{ request.user.get_username|slice:":2" }}</span>
-                  <strong>{{ request.user.get_username }}</strong>
-                  {% if request.user.is_superuser %}
-                    <span class="account-role">Admin</span>
-                  {% elif request.user.pk %}
-                    {% with role=request.user.groups.first %}
-                      {% if role %}
-                        <span class="account-role">{{ role.name }}</span>
-                      {% endif %}
-                    {% endwith %}
-                  {% endif %}
-                </span>
-                <form method="post" action="{% url 'logout' %}" class="logout-form">
-                  {% csrf_token %}
-                  <button type="submit" class="button logout-button">Sair</button>
-                </form>
-              </div>
-            {% else %}
-              <a class="button primary" href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Entrar</a>
-            {% endif %}
-          {% endblock %}
+          <div class="topbar-right">
+            <button type="button"
+                    class="theme-toggle"
+                    data-theme-toggle
+                    aria-label="Alternar modo claro e escuro"
+                    aria-pressed="false"
+                    title="Alternar modo escuro">
+              <svg class="sidebar-icon icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>
+              </svg>
+              <svg class="sidebar-icon icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"/>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+              </svg>
+            </button>
+
+            {% block header_account %}
+              {% if request.user.is_authenticated %}
+                <div class="account-controls">
+                  <span class="account">
+                    <span class="account-avatar" aria-hidden="true">{{ request.user.get_username|slice:":2" }}</span>
+                    <strong>{{ request.user.get_username }}</strong>
+                    {% if request.user.is_superuser %}
+                      <span class="account-role">Admin</span>
+                    {% elif request.user.pk %}
+                      {% with role=request.user.groups.first %}
+                        {% if role %}
+                          <span class="account-role">{{ role.name }}</span>
+                        {% endif %}
+                      {% endwith %}
+                    {% endif %}
+                  </span>
+                  <form method="post" action="{% url 'logout' %}" class="logout-form">
+                    {% csrf_token %}
+                    <button type="submit" class="button logout-button">Sair</button>
+                  </form>
+                </div>
+              {% else %}
+                <a class="button primary" href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Entrar</a>
+              {% endif %}
+            {% endblock %}
+          </div>
         </header>
       {% endblock %}
 
