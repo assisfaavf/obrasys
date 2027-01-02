@@ -147,7 +147,7 @@
         {% endif %}
       </div>
       <div class="table-scroll" tabindex="0" role="region" aria-labelledby="medicoes">
-        <table>
+        <table class="stock-data-table">
           <thead>
             <tr>
               <th>N&uacute;mero</th>
@@ -162,17 +162,17 @@
           <tbody>
             {% for period in periods %}
               <tr>
-                <td><a href="{% url 'billing:measurement_detail' period.id %}"><strong>Medi&ccedil;&atilde;o {{ period.number }}</strong></a></td>
-                <td>{{ period.ref_month|date:"m/Y" }}</td>
-                <td>
+                <td class="cell-nowrap"><a href="{% url 'billing:measurement_detail' period.id %}"><strong>Medi&ccedil;&atilde;o {{ period.number }}</strong></a></td>
+                <td class="cell-nowrap">{{ period.ref_month|date:"m/Y" }}</td>
+                <td class="cell-nowrap">
                   <span class="status-pill {{ period.workflow_status|workflow_pill }}">{{ period.workflow_status|workflow_label }}</span>
                 </td>
-                <td>
+                <td class="cell-nowrap">
                   <span class="status-pill {{ period.financial_status|financial_pill }}">{{ period.financial_status|financial_label }}</span>
                 </td>
-                <td>{% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}<span class="muted">-</span>{% endif %}</td>
+                <td class="cell-nowrap">{% if period.due_date %}{{ period.due_date|date:"d/m/Y" }}{% else %}<span class="muted">-</span>{% endif %}</td>
                 <td class="num"><strong>{{ period.total_indexed_snapshot|default:period.total_total_snapshot|br_money }}</strong></td>
-                <td><a class="button sm" href="{% url 'billing:measurement_detail' period.id %}">Abrir medi&ccedil;&atilde;o</a></td>
+                <td class="cell-nowrap"><a class="button sm" href="{% url 'billing:measurement_detail' period.id %}">Abrir medi&ccedil;&atilde;o</a></td>
               </tr>
             {% empty %}
               <tr>
@@ -190,7 +190,7 @@
       <section class="card">
         <h2>Itens pr&oacute;ximos ou acima de 100% (alerta de excedente)</h2>
         <div class="table-scroll">
-          <table>
+          <table class="stock-data-table">
             <thead>
               <tr>
                 <th>EAP</th>
@@ -205,13 +205,13 @@
             <tbody>
               {% for item in dashboard.billing.alert_items %}
                 <tr>
-                  <td class="mono">{{ item.eap_code }}</td>
-                  <td>{{ item.description }}</td>
+                  <td class="mono cell-nowrap">{{ item.eap_code }}</td>
+                  <td class="cell-truncate-wide">{{ item.description }}</td>
                   <td class="num">{{ item.qty_contracted|br_decimal:2 }} {{ item.unit_code }}</td>
                   <td class="num">{{ item.measured_qty|br_decimal:2 }} {{ item.unit_code }}</td>
                   <td class="num">{% if item.excess_qty > 0 %}<span class="errors"><strong>{{ item.excess_qty|br_decimal:2 }} {{ item.unit_code }}</strong></span>{% else %}-{% endif %}</td>
                   <td class="num"><strong>{{ item.percent|br_decimal:1 }}%</strong></td>
-                  <td>
+                  <td class="cell-nowrap">
                     {% if item.is_exceeded %}
                       <span class="status-pill status-pill-danger">Excedido</span>
                     {% else %}
@@ -233,7 +233,7 @@
           <a class="button sm" href="{% url 'stock:project_stock' project.id %}">Conciliar no estoque &rarr;</a>
         </div>
         <div class="table-scroll">
-          <table>
+          <table class="stock-data-table">
             <thead>
               <tr>
                 <th>Medi&ccedil;&atilde;o</th>
@@ -244,15 +244,15 @@
             <tbody>
               {% for posting in dashboard.stock.pending_items %}
                 <tr>
-                  <td>
+                  <td class="cell-nowrap">
                     {% if perms.billing.view_measurementperiod %}
                       <a href="{% url 'billing:measurement_detail' posting.line.period_id %}"><strong>Medi&ccedil;&atilde;o {{ posting.line.period.number }}</strong></a>
                     {% else %}
                       Medi&ccedil;&atilde;o {{ posting.line.period.number }}
                     {% endif %}
                   </td>
-                  <td>{{ posting.line.item|default:posting.line.extra_description }}</td>
-                  <td>{{ posting.pending_reason }}</td>
+                  <td class="cell-truncate">{{ posting.line.item|default:posting.line.extra_description }}</td>
+                  <td class="cell-truncate-wide">{{ posting.pending_reason }}</td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -268,7 +268,7 @@
           <a class="button sm" href="{% url 'rdo:project_rdo_list' project.id %}">Ver todos os RDOs</a>
         </div>
         <div class="table-scroll">
-          <table>
+          <table class="stock-data-table">
             <thead>
               <tr>
                 <th>Data</th>
@@ -283,13 +283,13 @@
             <tbody>
               {% for log in dashboard.rdo.recent_logs %}
                 <tr>
-                  <td><strong>{{ log.log_date|date:"d/m/Y" }}</strong></td>
-                  <td>{{ log.responsible_name|default:"-" }}</td>
+                  <td class="cell-nowrap"><strong>{{ log.log_date|date:"d/m/Y" }}</strong></td>
+                  <td class="cell-truncate-sm">{{ log.responsible_name|default:"-" }}</td>
                   <td class="num">{{ log.team_entries_count }}</td>
                   <td class="num">{{ log.activity_entries_count }}</td>
                   <td class="num">{{ log.material_entries_count }}</td>
                   <td class="num">{{ log.occurrences_count }}</td>
-                  <td><a class="button sm" href="{% url 'rdo:daily_log_detail' log.id %}">Abrir RDO</a></td>
+                  <td class="cell-nowrap"><a class="button sm" href="{% url 'rdo:daily_log_detail' log.id %}">Abrir RDO</a></td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -320,7 +320,7 @@
 
       <h3 style="margin-top: 0;">Locais cadastrados</h3>
       <div class="table-scroll">
-        <table>
+        <table class="stock-data-table">
           <thead>
             <tr>
               <th class="num">Ordem</th>
@@ -333,9 +333,9 @@
             {% for location in locations %}
               <tr>
                 <td class="num">{{ location.order_index }}</td>
-                <td class="mono">{{ location.code }}</td>
-                <td>{{ location.name }}</td>
-                <td>
+                <td class="mono cell-nowrap">{{ location.code }}</td>
+                <td class="cell-truncate-wide">{{ location.name }}</td>
+                <td class="cell-nowrap">
                   {% if location.is_active %}
                     <span class="status-pill status-pill-ok">Sim</span>
                   {% else %}

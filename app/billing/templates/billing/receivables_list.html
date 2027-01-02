@@ -97,7 +97,7 @@
   <section class="card">
     <h2>T&iacute;tulos / Medi&ccedil;&otilde;es faturadas</h2>
     <div class="table-scroll">
-      <table>
+      <table class="stock-data-table">
         <thead>
           <tr>
             <th>Cliente</th>
@@ -116,22 +116,22 @@
         <tbody>
           {% for row in rows %}
             <tr{% if row.period.financial_status == "OVERDUE" %} class="receivable-overdue-row"{% endif %}>
-              <td>{{ row.period.project.client.name }}</td>
-              <td><a href="{% url 'billing:project_detail' row.period.project_id %}"><strong>{{ row.period.project.name }}</strong></a></td>
-              <td><a href="{% url 'billing:measurement_detail' row.period.id %}">Medi&ccedil;&atilde;o {{ row.period.number }}</a></td>
-              <td>{{ row.period.ref_month|date:"m/Y" }}</td>
-              <td>
+              <td class="cell-truncate">{{ row.period.project.client.name }}</td>
+              <td class="cell-truncate"><a href="{% url 'billing:project_detail' row.period.project_id %}"><strong>{{ row.period.project.name }}</strong></a></td>
+              <td class="cell-nowrap"><a href="{% url 'billing:measurement_detail' row.period.id %}">Medi&ccedil;&atilde;o {{ row.period.number }}</a></td>
+              <td class="cell-nowrap">{{ row.period.ref_month|date:"m/Y" }}</td>
+              <td class="cell-nowrap">
                 {% if row.period.due_date %}
                   <strong>{{ row.period.due_date|date:"d/m/Y" }}</strong>
                   {% if row.due_note %}
-                    <div class="{% if row.period.financial_status == 'OVERDUE' %}errors{% else %}muted{% endif %}" style="font-size: 0.8rem;">{{ row.due_note }}</div>
+                    <div class="{% if row.period.financial_status == 'OVERDUE' %}errors{% else %}muted{% endif %}" style="font-size: 0.78rem;">{{ row.due_note }}</div>
                   {% endif %}
                 {% else %}
                   <span class="muted">N&atilde;o definido</span>
                 {% endif %}
               </td>
-              <td><span class="status-pill {{ row.period.workflow_status|workflow_pill }}">{{ row.period.workflow_status|workflow_label }}</span></td>
-              <td>
+              <td class="cell-nowrap"><span class="status-pill {{ row.period.workflow_status|workflow_pill }}">{{ row.period.workflow_status|workflow_label }}</span></td>
+              <td class="cell-nowrap">
                 {% if row.period.financial_status == "PAID" %}
                   <span class="fin-pill fin-pill-paid">{{ row.status_label }}</span>
                 {% elif row.period.financial_status == "OVERDUE" %}
@@ -145,7 +145,7 @@
               <td class="num">{{ row.billed|br_money }}</td>
               <td class="num">{{ row.paid|br_money }}</td>
               <td class="num{% if row.period.financial_status == 'OVERDUE' %} cell-excess{% endif %}"><strong>{{ row.balance|br_money }}</strong></td>
-              <td>
+              <td class="cell-nowrap">
                 <a class="button sm{% if perms.billing.add_measurementsettlement and row.period.financial_status != 'PAID' %} primary{% endif %}" href="{% url 'billing:measurement_detail' row.period.id %}#pagamentos">
                   {% if perms.billing.add_measurementsettlement and row.period.financial_status != "PAID" %}
                     Registrar baixa

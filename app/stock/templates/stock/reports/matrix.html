@@ -15,31 +15,33 @@
   {% include "stock/reports/_filters.html" with show_location=True show_material=True show_material_filters=True show_zero_toggle=True %}
 
   {% if report.rows %}
-    <table>
-      <thead>
-        <tr>
-          <th>Material</th>
-          <th>Unidade</th>
-          {% for location in report.locations %}
-            <th>{{ location.name }}</th>
-          {% endfor %}
-          <th>Total</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in report.rows %}
+    <div class="table-scroll">
+      <table class="stock-data-table">
+        <thead>
           <tr>
-            <td><a href="{{ row.material_admin_url }}">{{ row.material_name }}</a></td>
-            <td>{{ row.unit }}</td>
-            {% for quantity in row.cells %}
-              <td>{{ quantity }}</td>
+            <th>Material</th>
+            <th>Und</th>
+            {% for location in report.locations %}
+              <th class="num">{{ location.name }}</th>
             {% endfor %}
-            <td>{{ row.total }}</td>
+            <th class="num">Total</th>
           </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for row in report.rows %}
+            <tr>
+              <td class="cell-truncate-wide"><a href="{{ row.material_admin_url }}"><strong>{{ row.material_name }}</strong></a></td>
+              <td class="cell-nowrap">{{ row.unit }}</td>
+              {% for quantity in row.cells %}
+                <td class="num">{{ quantity }}</td>
+              {% endfor %}
+              <td class="num"><strong>{{ row.total }}</strong></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   {% else %}
-    <p class="muted">Nenhum saldo encontrado.</p>
+    <div class="empty-state">Nenhum saldo encontrado.</div>
   {% endif %}
 {% endblock %}

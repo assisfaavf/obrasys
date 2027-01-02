@@ -23,7 +23,7 @@
 
   {% if report.rows %}
     <div class="table-scroll">
-      <table>
+      <table class="stock-data-table">
         <thead>
           <tr>
             <th>Material</th>
@@ -31,7 +31,7 @@
             <th>Categoria</th>
             <th>Subcategoria</th>
             <th>Marca</th>
-            <th>Unidade</th>
+            <th>Und</th>
             <th>Local de estoque</th>
             <th class="num">Saldo</th>
             <th class="num">Pre&ccedil;o atual</th>
@@ -42,13 +42,13 @@
         <tbody>
           {% for row in report.rows %}
             <tr>
-              <td><a href="{{ row.material_admin_url }}"><strong>{{ row.material_name }}</strong></a></td>
+              <td class="cell-truncate-wide"><a href="{{ row.material_admin_url }}"><strong>{{ row.material_name }}</strong></a></td>
               <td class="mono">{{ row.material_code }}</td>
-              <td>{{ row.category|default:"-" }}</td>
-              <td>{{ row.subcategory|default:"-" }}</td>
-              <td>{{ row.brand|default:"-" }}</td>
-              <td>{{ row.unit }}</td>
-              <td><a href="{{ row.location_admin_url }}">{{ row.location_name }}</a></td>
+              <td class="cell-truncate-sm">{{ row.category|default:"-" }}</td>
+              <td class="cell-truncate-sm">{{ row.subcategory|default:"-" }}</td>
+              <td class="cell-truncate-sm">{{ row.brand|default:"-" }}</td>
+              <td class="cell-nowrap">{{ row.unit }}</td>
+              <td class="cell-truncate-sm"><a href="{{ row.location_admin_url }}">{{ row.location_name }}</a></td>
               <td class="num">
                 {% if row.balance_admin_url %}<a href="{{ row.balance_admin_url }}"><strong>{{ row.quantity }}</strong></a>{% else %}<strong>{{ row.quantity }}</strong>{% endif %}
               </td>
@@ -62,7 +62,7 @@
                   <span class="muted">{{ row.price_delta_formatted }}</span>
                 {% endif %}
               </td>
-              <td>
+              <td class="cell-nowrap">
                 {% if row.price_history_url %}<a href="{{ row.price_history_url }}">Ver pre&ccedil;os</a>{% else %}-{% endif %}
               </td>
             </tr>

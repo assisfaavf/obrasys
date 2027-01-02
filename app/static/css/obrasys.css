@@ -87,6 +87,14 @@
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 10px;
+  /* Responsive table density tokens (compact smoothly before wrapping; no zoom/scale hacks) */
+  --tbl-font: 0.865rem;
+  --tbl-th-font: 0.74rem;
+  --tbl-py: 0.56rem;
+  --tbl-px: 0.68rem;
+  --tbl-pill-font: 0.75rem;
+  --tbl-pill-px: 0.54rem;
+  --cell-trunc-max: 32ch;
   --shadow-xs: 0 1px 2px rgba(15, 30, 54, 0.06);
   --shadow-sm: 0 2px 8px rgba(15, 30, 54, 0.08);
   --shadow-md: 0 12px 28px rgba(15, 30, 54, 0.14);
@@ -694,12 +702,15 @@ html[data-theme="dark"] .theme-toggle .icon-moon { display: none; }
   max-width: 90rem;
   margin-inline: auto;
   padding-inline: 1.75rem;
+  min-width: 0;
 }
 
 .page {
   padding-block: 1.35rem 3rem;
   overflow-wrap: anywhere;
   flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .page-back-bar {
@@ -1076,6 +1087,7 @@ th.col-wrap {
 
 .card {
   min-width: 0;
+  max-width: 100%;
   margin: 1.15rem 0;
   padding: 1.25rem 1.4rem;
   background: var(--paper);
@@ -1296,11 +1308,23 @@ fieldset.card > legend {
    ========================================================================== */
 
 .table-scroll {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   margin: 0.75rem 0 1.25rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.table-scroll.is-scrollable:not(.is-scrolled-end) {
+  box-shadow: inset -14px 0 14px -12px rgba(15, 30, 54, 0.24);
+}
+html[data-theme="dark"] .table-scroll.is-scrollable:not(.is-scrolled-end) {
+  box-shadow: inset -16px 0 16px -12px rgba(0, 0, 0, 0.55);
 }
 
 .table-scroll > table {
@@ -1320,21 +1344,25 @@ table {
   margin: 0.75rem 0 1.35rem;
   border-collapse: collapse;
   background: var(--paper);
-  font-size: 0.885rem;
+  font-size: var(--tbl-font);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 th, td {
-  padding: 0.62rem 0.78rem;
+  padding: var(--tbl-py) var(--tbl-px);
   border: 1px solid var(--line);
   vertical-align: middle;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 th {
   text-align: left;
   background: var(--surface-subtle);
   color: var(--ink);
-  font-size: 0.78rem;
+  font-size: var(--tbl-th-font);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -1349,6 +1377,48 @@ thead th {
   border-color: var(--thead-border);
 }
 
+table .status-pill,
+table .fin-pill {
+  font-size: var(--tbl-pill-font);
+  padding: 0.14rem var(--tbl-pill-px);
+}
+
+td.cell-nowrap,
+td.mono {
+  white-space: nowrap;
+}
+
+td.cell-truncate,
+.cell-truncate {
+  max-width: var(--cell-trunc-max);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+td.cell-truncate-wide,
+.cell-truncate-wide {
+  max-width: calc(var(--cell-trunc-max) * 1.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+td.cell-truncate-sm,
+.cell-truncate-sm {
+  max-width: calc(var(--cell-trunc-max) * 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+td.cell-wrap {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-width: 11rem;
+}
+
 .measurement-table th,
 .measurement-table th.num {
   text-align: center;
@@ -1358,7 +1428,7 @@ thead th {
   word-break: normal;
   hyphens: none;
   line-height: 1.22;
-  padding: 0.58rem 0.55rem;
+  padding: calc(var(--tbl-py) * 0.95) calc(var(--tbl-px) * 0.82);
 }
 .measurement-table th.col-wrap {
   white-space: normal;
@@ -1388,6 +1458,12 @@ thead th {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.receipt-confirmed-table td:nth-child(4):not(:nth-last-child(2)) {
+  max-width: calc(var(--cell-trunc-max) * 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stock-toolbar {
@@ -1687,6 +1763,12 @@ tbody tr:hover > td.cell-excess { background: var(--excess-hover-bg); }
 /* Tabs */
 .ui-tabs-container {
   margin-top: 1.15rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.ui-tab-panel {
+  min-width: 0;
+  max-width: 100%;
 }
 .ui-tabs {
   display: flex;
@@ -2170,10 +2252,47 @@ html[data-theme="dark"] .rdo-supply-badge {
 .solar-payback-row:hover > td { background: var(--ok-soft); }
 
 /* ==========================================================================
-   RESPONSIVE BREAKPOINTS (Tablet & Mobile / Field Use)
+   RESPONSIVE BREAKPOINTS (Progressive Table Density + Tablet/Mobile)
    ========================================================================== */
 
+@media (max-width: 1400px) {
+  :root {
+    --tbl-font: 0.8125rem;
+    --tbl-th-font: 0.70rem;
+    --tbl-py: 0.45rem;
+    --tbl-px: 0.50rem;
+    --tbl-pill-font: 0.72rem;
+    --tbl-pill-px: 0.46rem;
+    --cell-trunc-max: 26ch;
+  }
+  .shell { padding-inline: 1.35rem; }
+  .card { padding: 1.1rem 1.2rem; }
+}
+
+@media (max-width: 1180px) {
+  :root {
+    --tbl-font: 0.775rem;
+    --tbl-th-font: 0.6875rem;
+    --tbl-py: 0.38rem;
+    --tbl-px: 0.40rem;
+    --tbl-pill-font: 0.70rem;
+    --tbl-pill-px: 0.42rem;
+    --cell-trunc-max: 20ch;
+  }
+  .icon-btn { width: 27px; height: 27px; }
+  .icon-btn svg { width: 14px; height: 14px; }
+  .row-actions { gap: 0.22rem; }
+  .button.sm, button.sm { padding: 0.24rem 0.5rem; font-size: 0.76rem; }
+}
+
 @media (max-width: 960px) {
+  :root {
+    --tbl-font: 0.75rem;
+    --tbl-th-font: 0.6875rem;
+    --tbl-py: 0.36rem;
+    --tbl-px: 0.38rem;
+    --cell-trunc-max: 18ch;
+  }
   .app-sidebar {
     transform: translateX(-100%);
     width: var(--sidebar-w);

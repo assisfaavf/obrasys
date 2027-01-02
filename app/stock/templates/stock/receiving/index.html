@@ -58,15 +58,15 @@
             <tbody>
               {% for receipt in receipts %}
                 <tr>
-                  <td>
+                  <td class="cell-nowrap">
                     <a href="{% if project %}{% url 'stock:project_receipt_review' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_review' receipt.pk %}{% endif %}">
                       <strong>#{{ receipt.pk }}{% if receipt.invoice_number %} &middot; NF-e {{ receipt.invoice_number }}{% endif %}</strong>
                     </a>
                   </td>
-                  <td>{{ receipt.source }}</td>
-                  <td>{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
+                  <td class="cell-truncate-sm">{{ receipt.source }}</td>
+                  <td class="cell-truncate-sm">{% if receipt.destination_count > 1 %}{{ receipt.destination_count }} almoxarifados{% else %}{{ receipt.destination }}{% endif %}</td>
                   <td class="num">{{ receipt.item_count }}</td>
-                  <td>
+                  <td class="cell-nowrap">
                     {% if receipt.confirmed_at %}
                       <span class="status-pill status-pill-ok">Confirmado</span>
                     {% elif receipt.draft_saved_at %}
@@ -75,7 +75,7 @@
                       <span class="status-pill status-pill-info">A conferir</span>
                     {% endif %}
                   </td>
-                  <td>
+                  <td class="cell-nowrap">
                     {% if receipt.access_key %}
                       <div class="row-actions">
                         <a class="button sm" href="{% if project %}{% url 'stock:project_receipt_pdf' project.pk receipt.pk %}{% else %}{% url 'stock:receipt_pdf' receipt.pk %}{% endif %}">PDF</a>

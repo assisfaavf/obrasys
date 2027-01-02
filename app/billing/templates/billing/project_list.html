@@ -11,7 +11,7 @@
   </div>
 
   <div class="table-scroll" tabindex="0" role="region" aria-label="Lista de obras">
-    <table>
+    <table class="stock-data-table">
       <thead>
         <tr>
           <th>Obra</th>
@@ -23,11 +23,11 @@
       <tbody>
         {% for project in projects %}
           <tr>
-            <td>
+            <td class="cell-truncate-wide">
               <a href="{% url 'billing:project_detail' project.id %}"><strong>{{ project.name }}</strong></a>
             </td>
-            <td>{{ project.client.name }}</td>
-            <td>
+            <td class="cell-truncate-sm">{{ project.client.name }}</td>
+            <td class="cell-nowrap">
               {% if project.status == "PLANNED" %}
                 <span class="status-pill status-pill-neutral">Planejada</span>
               {% elif project.status == "IN_PROGRESS" %}
@@ -40,7 +40,7 @@
                 <span class="status-pill status-pill-neutral">{{ project.get_status_display }}</span>
               {% endif %}
             </td>
-            <td>
+            <td class="cell-nowrap">
               <div class="actions" style="margin: 0;">
                 <a class="button sm primary" href="{% url 'billing:project_detail' project.id %}">Abrir obra</a>
                 {% if perms.stock.view_stockbalance %}
