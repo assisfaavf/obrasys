@@ -1,10 +1,37 @@
 (function () {
-  var STORAGE_KEY = "obrasys.sidebarCollapsed";
+  var SIDEBAR_KEY = "obrasys.sidebarCollapsed";
+  var THEME_KEY = "obrasys.theme";
   var DESKTOP_MEDIA = window.matchMedia("(min-width: 961px)");
   var root = document.documentElement;
 
   function isAuthPage() {
     return document.body && document.body.classList.contains("is-auth-page");
+  }
+
+  function syncThemeToggle(btn) {
+    if (!btn) return;
+    var isDark = root.getAttribute("data-theme") === "dark";
+    btn.setAttribute("aria-pressed", isDark ? "true" : "false");
+    btn.setAttribute("title", isDark ? "Mudar para modo claro" : "Mudar para modo escuro");
+  }
+
+  function initThemeToggle() {
+    var themeButtons = document.querySelectorAll("[data-theme-toggle]");
+    themeButtons.forEach(function (btn) {
+      syncThemeToggle(btn);
+      btn.addEventListener("click", function () {
+        var nextDark = root.getAttribute("data-theme") !== "dark";
+        if (nextDark) {
+          root.setAttribute("data-theme", "dark");
+        } else {
+          root.removeAttribute("data-theme");
+        }
+        try {
+          window.localStorage.setItem(THEME_KEY, nextDark ? "dark" : "light");
+        } catch (e) {}
+        themeButtons.forEach(syncThemeToggle);
+      });
+    });
   }
 
   function syncToggleAria(toggle) {
@@ -22,6 +49,8 @@
   }
 
   function initShell() {
+    initThemeToggle();
+
     if (isAuthPage()) {
       root.classList.remove("sidebar-collapsed", "sidebar-no-transition");
       return;
@@ -51,10 +80,8 @@
           var collapsed = root.classList.toggle("sidebar-collapsed");
           syncToggleAria(toggle);
           try {
-            window.localStorage.setItem(STORAGE_KEY, collapsed ? "1" : "0");
-          } catch (e) {
-            // Ignore storage errors.
-          }
+            window.localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
+          } catch (e) {}
         } else {
           document.body.classList.toggle("sidebar-open");
           syncToggleAria(toggle);
@@ -79,7 +106,7 @@
         if (event.matches) {
           closeMobileDrawer(toggle);
           try {
-            if (window.localStorage.getItem(STORAGE_KEY) === "1") {
+            if (window.localStorage.getItem(SIDEBAR_KEY) === "1") {
               root.classList.add("sidebar-collapsed");
             }
           } catch (e) {}
