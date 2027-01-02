@@ -73,10 +73,10 @@
           <tbody>
             {% for entry in history.entries %}
               <tr>
-                <td>{{ entry.received_on|date:"d/m/Y" }}</td>
-                <td>{% if entry.issued_on %}{{ entry.issued_on|date:"d/m/Y" }}{% else %}-{% endif %}</td>
-                <td>{{ entry.supplier }}</td>
-                <td>
+                <td class="cell-nowrap">{{ entry.received_on|date:"d/m/Y" }}</td>
+                <td class="cell-nowrap">{% if entry.issued_on %}{{ entry.issued_on|date:"d/m/Y" }}{% else %}-{% endif %}</td>
+                <td class="cell-truncate-sm">{{ entry.supplier }}</td>
+                <td class="cell-nowrap">
                   <a href="{{ entry.review_url }}">
                     {% if entry.invoice_number %}NF-e {{ entry.invoice_number }}{% else %}#{{ entry.receipt_id }}{% endif %}
                   </a>

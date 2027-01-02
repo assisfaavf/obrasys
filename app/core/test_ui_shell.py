@@ -1,6 +1,8 @@
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase
@@ -217,3 +219,47 @@ class UiShellAndNavigationTests(TestCase):
 
         resp_denied = self.client.get(reverse("billing:project_detail", args=[self.project_b.pk]))
         self.assertEqual(resp_denied.status_code, 403)
+
+    def test_responsive_table_density_css_and_js_assets(self):
+        home_resp = self.client.get(reverse("billing:home"))
+        self.assertEqual(home_resp.status_code, 200)
+        self.assertContains(home_resp, "js/obrasys_tables.js")
+
+        css_path = Path(settings.BASE_DIR) / "static" / "css" / "obrasys.css"
+        css_text = css_path.read_text(encoding="utf-8")
+        # Progressive density tokens & safe overflow/truncation classes
+        self.assertIn("--tbl-font:", css_text)
+        self.assertIn("--tbl-py:", css_text)
+        self.assertIn("--tbl-px:", css_text)
+        self.assertIn("--cell-trunc-max:", css_text)
+        self.assertIn(".cell-truncate", css_text)
+        self.assertIn("text-overflow: ellipsis;", css_text)
+        self.assertIn("overflow-x: auto;", css_text)
+        self.assertIn("is-scrollable", css_text)
+        # Never use zoom or transform: scale() as table scaling hack
+        self.assertNotIn("zoom:", css_text)
+        self.assertNotIn("transform: scale(", css_text)
+
+        js_path = Path(settings.BASE_DIR) / "static" / "js" / "obrasys_tables.js"
+        js_text = js_path.read_text(encoding="utf-8")
+        self.assertIn("cell-truncate", js_text)
+        self.assertIn("is-scrollable", js_text)
+        self.assertIn("is-scrolled-end", js_text)
+
+    def test_critical_tables_use_scroll_wrapper_and_density_classes(self):
+        urls_with_expected = [
+            (reverse("billing:project_list"), ["table-scroll", "cell-truncate-wide", "cell-nowrap"]),
+            (reverse("billing:project_detail", args=[self.project_a.pk]), ["table-scroll", "cell-nowrap"]),
+            (reverse("billing:measurement_detail", args=[self.period_a.pk]), ["table-scroll", "measurement-table"]),
+            (reverse("billing:receivables"), ["table-scroll", "stock-data-table"]),
+            (reverse("stock:report_by_location"), ["table-scroll", "cell-truncate-wide", "cell-nowrap"]),
+            (reverse("stock:report_by_project"), ["table-scroll", "cell-truncate-wide", "cell-nowrap"]),
+            (reverse("stock:report_matrix"), ["table-scroll", "stock-data-table"]),
+            (reverse("stock:report_movements"), ["table-scroll", "stock-movements-table", "cell-truncate"]),
+            (reverse("stock:project_stock", args=[self.project_a.pk]), ["table-scroll", "cell-truncate-wide", "cell-nowrap"]),
+        ]
+        for url, markers in urls_with_expected:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200, f"Falha ao abrir {url}")
+            for marker in markers:
+                self.assertContains(resp, marker, msg_prefix=f"Faltou {marker} em {url}")

@@ -67,9 +67,9 @@
           <tbody>
             {% for item in items %}
               <tr>
-                <td><strong>{{ item.number }}.</strong> {{ item.description }}</td>
+                <td class="cell-truncate"><strong>{{ item.number }}.</strong> {{ item.description }}</td>
                 <td>{{ item.original_quantity|quantity_for_unit:item.original_unit }} {{ item.original_unit }}</td>
-                <td>
+                <td class="cell-truncate">
                   <strong>{{ item.material }}</strong>
                   {% if item.material.item_type %} &middot; <span class="muted">{{ item.material.item_type }}</span>{% endif %}
                   {% if item.material.category %} &middot; <span class="muted">{{ item.material.category }}</span>{% endif %}
@@ -77,7 +77,7 @@
                 </td>
                 {% if multiple_destinations %}<td>{{ item.movement.location.name }}</td>{% endif %}
                 <td>{{ item.confirmed_quantity|quantity_for_unit:item.confirmed_unit }} {{ item.confirmed_unit }}</td>
-                <td>
+                <td class="cell-truncate">
                   {% if item.applied_conversion_id %}Fator cadastrado: {{ item.conversion_factor }}. {% endif %}
                   {% if item.learned_from_id %}
                     Fator do histórico: {{ item.conversion_factor }}.

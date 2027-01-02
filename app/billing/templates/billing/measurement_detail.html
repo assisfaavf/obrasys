@@ -223,9 +223,9 @@
                 {% for row in rows %}
                   <tr>
                     <td class="mono">{{ row.line.item.eap_code }}</td>
-                    <td>{{ row.line.item.description }}</td>
-                    {% if supplies %}<td>{{ row.line.item.discipline }}</td>{% endif %}
-                    <td>{% if supplies %}{{ row.line.location.name }}{% else %}{{ row.line.location.code|default:"-" }}{% endif %}</td>
+                    <td class="cell-truncate-wide">{{ row.line.item.description }}</td>
+                    {% if supplies %}<td class="cell-truncate-sm">{{ row.line.item.discipline }}</td>{% endif %}
+                    <td class="cell-truncate-sm">{% if supplies %}{{ row.line.location.name }}{% else %}{{ row.line.location.code|default:"-" }}{% endif %}</td>
                     {% if supplies %}
                       <td class="num">{{ row.effective_qty|quantity_for_unit:row.line.item.unit.code }} {{ row.line.item.unit.code }}</td>
                       <td class="num">{{ row.previous|quantity_for_unit:row.line.item.unit.code }}</td>
@@ -415,13 +415,13 @@
             <tbody>
               {% for line in extra_lines %}
                 <tr>
-                  <td><strong>{{ line.extra_description }}</strong></td>
-                  <td>{{ line.extra_unit.code|default:"-" }}</td>
-                  <td>{{ line.location.code|default:"-" }}</td>
+                  <td class="cell-truncate-wide"><strong>{{ line.extra_description }}</strong></td>
+                  <td class="cell-nowrap">{{ line.extra_unit.code|default:"-" }}</td>
+                  <td class="cell-nowrap">{{ line.location.code|default:"-" }}</td>
                   <td class="num">{{ line.qty_period|br_decimal:2 }}</td>
                   <td class="num">{{ line.extra_pu_material|br_money }}</td>
                   <td class="num">{{ line.extra_pu_labor|br_money }}</td>
-                  <td>{{ line.justification|default:"-" }}</td>
+                  <td class="cell-truncate">{{ line.justification|default:"-" }}</td>
                   <td>
                     {% if is_draft and perms.billing.change_measurementline or is_draft and perms.billing.delete_measurementline %}
                       <div class="row-actions">
@@ -488,11 +488,11 @@
             <tbody>
               {% for settlement in settlements %}
                 <tr>
-                  <td>{{ settlement.event_date|date:"d/m/Y" }}</td>
+                  <td class="cell-nowrap">{{ settlement.event_date|date:"d/m/Y" }}</td>
                   <td class="num"><strong>{{ settlement.amount|br_money }}</strong></td>
-                  <td>{{ settlement.get_method_display|default:settlement.method }}</td>
-                  <td><span class="status-pill status-pill-ok">{{ settlement.get_status_display|default:settlement.status }}</span></td>
-                  <td>{{ settlement.reference|default:"-" }}</td>
+                  <td class="cell-nowrap">{{ settlement.get_method_display|default:settlement.method }}</td>
+                  <td class="cell-nowrap"><span class="status-pill status-pill-ok">{{ settlement.get_status_display|default:settlement.status }}</span></td>
+                  <td class="cell-truncate">{{ settlement.reference|default:"-" }}</td>
                 </tr>
               {% empty %}
                 <tr><td colspan="5">Sem pagamentos registrados.</td></tr>
@@ -675,11 +675,11 @@
             <tbody>
               {% for history in workflow_history %}
                 <tr>
-                  <td><span class="status-pill {{ history.from_status|workflow_pill }}">{{ history.from_status|workflow_label }}</span></td>
-                  <td><span class="status-pill {{ history.to_status|workflow_pill }}">{{ history.to_status|workflow_label }}</span></td>
-                  <td>{{ history.changed_at|date:"d/m/Y H:i" }}</td>
-                  <td>{{ history.changed_by|default:"-" }}</td>
-                  <td>{{ history.note|default:"-" }}</td>
+                  <td class="cell-nowrap"><span class="status-pill {{ history.from_status|workflow_pill }}">{{ history.from_status|workflow_label }}</span></td>
+                  <td class="cell-nowrap"><span class="status-pill {{ history.to_status|workflow_pill }}">{{ history.to_status|workflow_label }}</span></td>
+                  <td class="cell-nowrap">{{ history.changed_at|date:"d/m/Y H:i" }}</td>
+                  <td class="cell-nowrap">{{ history.changed_by|default:"-" }}</td>
+                  <td class="cell-truncate-wide">{{ history.note|default:"-" }}</td>
                 </tr>
               {% empty %}
                 <tr><td colspan="5">Sem movimenta&ccedil;&otilde;es de workflow.</td></tr>

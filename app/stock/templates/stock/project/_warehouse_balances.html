@@ -21,8 +21,8 @@
       <tbody>
         {% for row in rows %}
           <tr>
-            <td>{{ row.location_name }}</td>
-            <td>
+            <td class="cell-truncate-sm">{{ row.location_name }}</td>
+            <td class="cell-truncate-wide">
               {% if row.price_history_url %}
                 <a href="{{ row.price_history_url }}"><strong>{{ row.material_name }}</strong></a>
               {% else %}
@@ -31,9 +31,9 @@
               {% if row.material.is_supply %} <span class="status-pill status-pill-neutral">Insumo</span>{% endif %}
             </td>
             <td>{{ row.quantity|quantity_for_unit:row.unit }}</td>
-            <td>{{ row.unit }}</td>
-            <td>{{ row.current_price_formatted }}</td>
-            <td>
+            <td class="cell-nowrap">{{ row.unit }}</td>
+            <td class="num">{{ row.current_price_formatted }}</td>
+            <td class="num">
               {% if row.price_direction == "up" %}
                 <strong class="errors">{{ row.price_delta_formatted }}</strong>
               {% elif row.price_direction == "down" %}

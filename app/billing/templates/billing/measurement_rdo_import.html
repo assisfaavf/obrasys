@@ -364,7 +364,8 @@
       <div class="card">
         <h2>3. Apontamentos pendentes de validacao (nao elegiveis)</h2>
         <p class="muted">Estes apontamentos do RDO nao podem ser importados ainda. Abra o RDO correspondente para vincular item da EAP ou localizacao.</p>
-        <table>
+        <div class="table-scroll">
+        <table class="stock-data-table">
           <thead>
             <tr>
               <th>Data RDO</th>
@@ -394,6 +395,7 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
       </div>
     {% endif %}
 
@@ -401,7 +403,8 @@
       <div class="card">
         <h2>Apontamentos ja importados anteriormente</h2>
         <p class="muted">Estes apontamentos ja possuem rastreabilidade vinculada a uma medicao ativa e nao serao duplicados.</p>
-        <table>
+        <div class="table-scroll">
+        <table class="stock-data-table">
           <thead>
             <tr>
               <th>Data RDO</th>
@@ -414,21 +417,21 @@
           <tbody>
             {% for row in preview.already_imported %}
               <tr>
-                <td>
+                <td class="cell-nowrap">
                   <a href="{% url 'rdo:daily_log_detail' row.entry.daily_log_id %}">
                     {{ row.entry.daily_log.log_date|date:"d/m/Y" }}
                   </a>
                 </td>
-                <td>
+                <td class="cell-truncate">
                   {% if row.entry.item %}
                     {{ row.entry.item.eap_code }} — {{ row.entry.item.description }}
                   {% else %}
                     {{ row.entry.description_snapshot|default:"-" }}
                   {% endif %}
                 </td>
-                <td>{% if row.entry.location %}{{ row.entry.location.code }} — {{ row.entry.location.name }}{% else %}-{% endif %}</td>
-                <td>{{ row.entry.quantity|br_decimal:3 }} {{ row.entry.unit_snapshot }}</td>
-                <td>
+                <td class="cell-truncate-sm">{% if row.entry.location %}{{ row.entry.location.code }} — {{ row.entry.location.name }}{% else %}-{% endif %}</td>
+                <td class="num">{{ row.entry.quantity|br_decimal:3 }} {{ row.entry.unit_snapshot }}</td>
+                <td class="cell-nowrap">
                   <a href="{% url 'billing:measurement_detail' row.import_info.period_id %}">
                     Medicao {{ row.import_info.period_number }} ({{ row.import_info.workflow_status }})
                   </a>
@@ -437,6 +440,7 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
       </div>
     {% endif %}
   {% endif %}
